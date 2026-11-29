@@ -1,5 +1,7 @@
-//! Read-only inventory of explicitly selected local message files.
-//! Not a MIME parser or mailbox transport.
+//! Local message file inventory and bounded raw-byte message parsing.
+//! The parser handles a limited text/plain subset; it is not full MIME or transport.
+pub mod message_format;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
