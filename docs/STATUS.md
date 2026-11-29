@@ -31,3 +31,7 @@ Next at that checkpoint: run P01 on a pre-provisioned Linux toolchain in isolate
 ## Engineering governance update
 
 At that governance update, baseline 4569dbaa6d08aed70d6dd33406a0876751717365 was inspected and detailed P01–P12 pass gates, 28 planned QA checks, review/maintainer standards, role assignments and evidence templates were added. No application code, dependency graph or license changes were made in that documentation pass. P01 was READY / execution pending; P06 was REVIEW only and system exceptions were not approved. P02 requires platform ABI approval. The current P01 execution evidence and reviewer state are recorded above.
+
+## P03b transfer decoder candidate (2026-11-29)
+
+Current candidate baseline is `aa04abf0a2a64a8be660a7b8f67466643df24dc2`. Standalone bounded base64 and quoted-printable byte decoders were added without changing P03a parsing. Implementation checks passed; independent verification and review are PENDING. See `evidence/P03b.md`. P03 remains IN PROGRESS; multipart, encoded words, charset decoding and P04 storage are not accepted.

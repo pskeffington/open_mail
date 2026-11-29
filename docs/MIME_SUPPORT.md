@@ -1,9 +1,9 @@
 # Message format support
 
-The current P03a parser validates a small header/plain-body subset. It is a
-byte parser, not a MIME decoder or a complete RFC 5322 implementation. See
-`src/message_format/` and `evidence/P03a.md` for the exact contract and
-verification evidence.
+The current P03a parser validates a small header/plain-body subset. Standalone
+P03b transfer decoders are under review; they are not yet wired into `parse()`
+or the desktop. This remains a limited subset, not complete MIME/RFC 5322
+support. See `src/message_format/`, `evidence/P03a.md`, and `evidence/P03b.md`.
 
 | Input | P03a behavior |
 |---|---|
@@ -13,7 +13,8 @@ verification evidence.
 | Content-Type | Missing or `text/plain` (case-insensitive; parameters retained but not interpreted; bounded comments and CFWS supported around media-type tokens) |
 | Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bounded comments and CFWS around the token; bytes are not transformed |
 | `7bit` body | Bytes above `0x7f` are rejected |
-| Encoded words, charsets, base64, quoted-printable, multipart, HTML | Unsupported; parse returns an explicit error for unsupported media/transfer encodings |
+| Encoded words, charsets, multipart, HTML | Unsupported; encoded words and charsets are not decoded; non-plain media returns an explicit error |
+| Base64 and quoted-printable | Standalone bounded P03b byte decoders under review; MIME base64 ignores non-alphabet bytes; quoted-printable validates line breaks/escapes and removes literal transport padding; top-level parser still rejects these transfer declarations; see `evidence/P03b.md` |
 
 Limits: 8 MiB total input, 64 KiB header block including the separator, 998
 bytes per physical header line excluding its line ending, and 256 fields. These
@@ -23,8 +24,9 @@ parser preserves the original input slice so callers can retain exact raw
 message bytes.
 
 Do not render `Header::value()` or `ParsedMessage::body()` as Unicode without a
-separately reviewed decoding/display layer. P03b may add bounded transfer and
-charset decoding; it must not change P03a's raw-byte behavior silently.
+separately reviewed decoding/display layer. P03b leaves P03a raw-byte behavior
+unchanged. The new standalone decoders do not establish a safe text rendering
+path; charset decoding and encoded words remain future work.
 
 ## Maintainer notes
 

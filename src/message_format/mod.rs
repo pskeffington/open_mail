@@ -10,6 +10,10 @@ pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_HEADER_BLOCK_BYTES: usize = 64 * 1024;
 pub const MAX_PHYSICAL_HEADER_LINE_BYTES: usize = 998;
 pub const MAX_HEADER_FIELDS: usize = 256;
+/// Maximum input accepted by an individual transfer decoder.
+pub const MAX_TRANSFER_INPUT_BYTES: usize = 20 * 1024 * 1024;
+/// Maximum output accepted by an individual transfer decoder.
+pub const MAX_DECODED_BODY_BYTES: usize = 12 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineEnding {
@@ -99,6 +103,213 @@ pub enum ParseError {
     InvalidMimeComment,
     UnsupportedTransferEncoding,
     InvalidSevenBitBody,
+}
+
+/// Errors from bounded content-transfer decoding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    InputTooLarge,
+    OutputTooLarge,
+    InvalidBase64,
+    InvalidQuotedPrintable,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InputTooLarge => "encoded body exceeds the configured byte limit",
+            Self::OutputTooLarge => "decoded body exceeds the configured byte limit",
+            Self::InvalidBase64 => "base64 body has invalid alphabet, padding, or line breaks",
+            Self::InvalidQuotedPrintable => {
+                "quoted-printable body has an invalid escape or line break"
+            }
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// Decode strict MIME base64 into a bounded byte vector.
+///
+/// ASCII whitespace and other non-alphabet bytes are ignored as specified by
+/// MIME. Noncanonical padding bits and alphabet data after padding are
+/// rejected. Input and output have independent hard limits.
+pub fn decode_base64(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    if input.len() > MAX_TRANSFER_INPUT_BYTES {
+        return Err(DecodeError::InputTooLarge);
+    }
+
+    let mut output = Vec::with_capacity(input.len().min(MAX_DECODED_BODY_BYTES));
+    let mut quartet = [0u8; 4];
+    let mut quartet_len = 0usize;
+    let mut saw_padding = false;
+    let mut offset = 0usize;
+    let mut padded = false;
+
+    while offset < input.len() {
+        let byte = input[offset];
+        offset += 1;
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => 64,
+            _ => continue,
+        };
+        if padded || (saw_padding && value != 64) {
+            return Err(DecodeError::InvalidBase64);
+        }
+        quartet[quartet_len] = value;
+        if value == 64 {
+            saw_padding = true;
+        }
+        quartet_len += 1;
+        if quartet_len == 4 {
+            let [a, b, c, d] = quartet;
+            if a >= 64 || b >= 64 || c == 64 && d != 64 {
+                return Err(DecodeError::InvalidBase64);
+            }
+            let bytes = [
+                (a << 2) | (b >> 4),
+                (b << 4) | (c.min(63) >> 2),
+                (c.min(63) << 6) | d.min(63),
+            ];
+            let produced = if c == 64 {
+                1
+            } else if d == 64 {
+                2
+            } else {
+                3
+            };
+            if c == 64 && b & 0x0f != 0 || d == 64 && c & 0x03 != 0 {
+                return Err(DecodeError::InvalidBase64);
+            }
+            if output
+                .len()
+                .checked_add(produced)
+                .filter(|n| *n <= MAX_DECODED_BODY_BYTES)
+                .is_none()
+            {
+                return Err(DecodeError::OutputTooLarge);
+            }
+            output.extend_from_slice(&bytes[..produced]);
+            padded = produced != 3;
+            saw_padding = false;
+            quartet_len = 0;
+        }
+    }
+
+    if quartet_len != 0 {
+        return Err(DecodeError::InvalidBase64);
+    }
+    Ok(output)
+}
+
+/// Decode MIME quoted-printable into a bounded byte vector.
+///
+/// Hex escapes are strict and soft breaks must be CRLF. Bare CR/LF and
+/// truncated escapes are rejected; encoded hard line lengths must not exceed
+/// 76 bytes. Trailing transport padding is discarded from hard lines.
+pub fn decode_quoted_printable(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    if input.len() > MAX_TRANSFER_INPUT_BYTES {
+        return Err(DecodeError::InputTooLarge);
+    }
+    let mut output = Vec::with_capacity(input.len().min(MAX_DECODED_BODY_BYTES));
+    let mut pending_whitespace = Vec::with_capacity(76);
+    let mut line_len = 0usize;
+    let mut offset = 0usize;
+    while offset < input.len() {
+        let byte = input[offset];
+        match byte {
+            b'=' => {
+                let Some(&next) = input.get(offset + 1) else {
+                    return Err(DecodeError::InvalidQuotedPrintable);
+                };
+                if next == b'\r' {
+                    if input.get(offset + 2) != Some(&b'\n') || line_len > 75 {
+                        return Err(DecodeError::InvalidQuotedPrintable);
+                    }
+                    pending_whitespace.clear();
+                    offset += 3;
+                    line_len = 0;
+                    continue;
+                }
+                let Some(&third) = input.get(offset + 2) else {
+                    return Err(DecodeError::InvalidQuotedPrintable);
+                };
+                let (Some(high), Some(low)) = (hex_value(next), hex_value(third)) else {
+                    return Err(DecodeError::InvalidQuotedPrintable);
+                };
+                flush_pending_whitespace(&mut output, &mut pending_whitespace)?;
+                push_decoded(&mut output, (high << 4) | low)?;
+                offset += 3;
+                line_len += 3;
+            }
+            b'\r' => {
+                if input.get(offset + 1) != Some(&b'\n') || line_len > 76 {
+                    return Err(DecodeError::InvalidQuotedPrintable);
+                }
+                pending_whitespace.clear();
+                offset += 2;
+                line_len = 0;
+                continue;
+            }
+            b'\n' => return Err(DecodeError::InvalidQuotedPrintable),
+            b' ' | b'\t' => {
+                pending_whitespace.push(byte);
+                offset += 1;
+                line_len += 1;
+            }
+            33..=60 | 62..=126 => {
+                flush_pending_whitespace(&mut output, &mut pending_whitespace)?;
+                push_decoded(&mut output, byte)?;
+                offset += 1;
+                line_len += 1;
+            }
+            _ => return Err(DecodeError::InvalidQuotedPrintable),
+        }
+        if line_len > 76 {
+            return Err(DecodeError::InvalidQuotedPrintable);
+        }
+    }
+    Ok(output)
+}
+
+fn push_decoded(output: &mut Vec<u8>, byte: u8) -> Result<(), DecodeError> {
+    if output.len() >= MAX_DECODED_BODY_BYTES {
+        return Err(DecodeError::OutputTooLarge);
+    }
+    output.push(byte);
+    Ok(())
+}
+
+fn flush_pending_whitespace(
+    output: &mut Vec<u8>,
+    pending: &mut Vec<u8>,
+) -> Result<(), DecodeError> {
+    if output
+        .len()
+        .checked_add(pending.len())
+        .filter(|length| *length <= MAX_DECODED_BODY_BYTES)
+        .is_none()
+    {
+        return Err(DecodeError::OutputTooLarge);
+    }
+    output.extend_from_slice(pending);
+    pending.clear();
+    Ok(())
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
 }
 
 impl fmt::Display for ParseError {
@@ -327,7 +538,10 @@ const MAX_MIME_COMMENT_DEPTH: usize = 32;
 
 fn skip_cfws(mut value: &[u8]) -> Result<&[u8], ParseError> {
     loop {
-        while value.first().is_some_and(|byte| matches!(*byte, b' ' | b'\t')) {
+        while value
+            .first()
+            .is_some_and(|byte| matches!(*byte, b' ' | b'\t'))
+        {
             value = &value[1..];
         }
         if value.first() != Some(&b'(') {

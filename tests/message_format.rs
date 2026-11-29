@@ -1,6 +1,7 @@
 use open_mail::message_format::{
-    parse, LineEnding, ParseError, TransferEncoding, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
-    MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES,
+    decode_base64, decode_quoted_printable, parse, DecodeError, LineEnding, ParseError,
+    TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
+    MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -168,4 +169,99 @@ fn rejects_malformed_comments_and_split_tokens() {
     raw.extend(std::iter::repeat_n(b')', 33));
     raw.extend_from_slice(b"\n\nbody");
     assert_eq!(parse(&raw), Err(ParseError::InvalidMimeComment));
+}
+
+#[test]
+fn decodes_synthetic_base64_fixture_to_exact_bytes() {
+    let raw = include_bytes!("../fixtures/messages/p03b_base64.eml");
+    let body = raw
+        .windows(2)
+        .position(|bytes| bytes == b"\n\n")
+        .expect("separator");
+    let body = &raw[body + 2..];
+    assert_eq!(
+        decode_base64(body).expect("strict base64 body"),
+        b"Hello caf\xc3\xa9\n"
+    );
+}
+
+#[test]
+fn decodes_synthetic_quoted_printable_fixture_to_exact_bytes() {
+    let raw = include_bytes!("../fixtures/messages/p03b_qp.eml");
+    let body = raw
+        .windows(2)
+        .position(|bytes| bytes == b"\n\n")
+        .expect("separator");
+    let body = &raw[body + 2..];
+    assert_eq!(
+        decode_quoted_printable(body).expect("strict quoted-printable body"),
+        b"Hello caf\xc3\xa9\nsoftbreak"
+    );
+}
+
+#[test]
+fn rejects_noncanonical_base64_padding_and_line_wrapping() {
+    for invalid in [
+        &b"A==="[..],
+        &b"Zh=="[..], // non-zero unused padding bits
+        &b"Zm9="[..], // non-zero unused padding bits
+        &b"Zm9vA==="[..],
+    ] {
+        assert_eq!(decode_base64(invalid), Err(DecodeError::InvalidBase64));
+    }
+    assert_eq!(decode_base64(b"Zg=="), Ok(b"f".to_vec()));
+    assert_eq!(decode_base64(b"Zm8="), Ok(b"fo".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v"), Ok(b"foo".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v\r\nYmFy"), Ok(b"foobar".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v!"), Ok(b"foo".to_vec()));
+}
+
+#[test]
+fn rejects_malformed_quoted_printable_escapes_and_lines() {
+    for invalid in [&b"="[..], &b"=A"[..], &b"=XZ"[..], &b"bare\rreturn"[..]] {
+        assert_eq!(
+            decode_quoted_printable(invalid),
+            Err(DecodeError::InvalidQuotedPrintable)
+        );
+    }
+    assert_eq!(
+        decode_quoted_printable(b"safe=20text\r\nnext=\r\nline"),
+        Ok(b"safe textnextline".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"line \t\r\nnext"),
+        Ok(b"linenext".to_vec())
+    );
+    assert_eq!(decode_quoted_printable(b"=20\r\n"), Ok(b" ".to_vec()));
+    assert_eq!(decode_quoted_printable(b"=09\r\n"), Ok(b"\t".to_vec()));
+    assert_eq!(decode_quoted_printable(b"A=20=\r\n"), Ok(b"A ".to_vec()));
+}
+
+#[test]
+fn transfer_decoders_enforce_input_and_output_limits() {
+    let too_large = vec![b'A'; MAX_TRANSFER_INPUT_BYTES + 1];
+    assert_eq!(decode_base64(&too_large), Err(DecodeError::InputTooLarge));
+    assert_eq!(
+        decode_quoted_printable(&too_large),
+        Err(DecodeError::InputTooLarge)
+    );
+
+    let encoded_len = MAX_DECODED_BODY_BYTES.div_ceil(3) * 4 + 4;
+    let mut encoded = Vec::with_capacity(encoded_len + encoded_len / 76 * 2);
+    for _ in 0..encoded_len / 76 {
+        encoded.extend_from_slice(&[b'A'; 76]);
+        encoded.extend_from_slice(b"\r\n");
+    }
+    encoded.extend(std::iter::repeat_n(b'A', encoded_len % 76));
+    assert_eq!(decode_base64(&encoded), Err(DecodeError::OutputTooLarge));
+    let mut expanded = Vec::with_capacity(MAX_DECODED_BODY_BYTES + MAX_DECODED_BODY_BYTES / 76 * 2);
+    for _ in 0..(MAX_DECODED_BODY_BYTES + 1) / 76 {
+        expanded.extend_from_slice(&[b'A'; 76]);
+        expanded.extend_from_slice(b"\r\n");
+    }
+    expanded.extend(std::iter::repeat_n(b'A', (MAX_DECODED_BODY_BYTES + 1) % 76));
+    assert_eq!(
+        decode_quoted_printable(&expanded),
+        Err(DecodeError::OutputTooLarge)
+    );
 }
