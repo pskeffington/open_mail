@@ -6,7 +6,7 @@
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::ptr;
 
-use crate::ui_model::{DemoMessage, DEMO_MESSAGES};
+use crate::ui_model::{adjacent_message_index, DemoMessage, ReaderDirection, DEMO_MESSAGES};
 
 type Widget = *mut c_void;
 type Application = *mut c_void;
@@ -116,6 +116,17 @@ struct UiState {
     preview_body: Widget,
     selected_index: usize,
     active_folder: usize,
+    readers: Vec<ReaderState>,
+}
+
+struct ReaderState {
+    window: Widget,
+    message_index: usize,
+    sender: Widget,
+    subject: Widget,
+    body: Widget,
+    previous_button: Widget,
+    next_button: Widget,
 }
 
 pub fn run() -> Result<(), String> {
@@ -160,10 +171,14 @@ unsafe extern "C" fn activate(application: Application, user_data: Widget) {
 unsafe extern "C" fn window_removed(application: Application, window: Widget, user_data: Widget) {
     let state = user_data.cast::<UiState>();
     if (*state).window == window {
+        let readers = std::mem::take(&mut (*state).readers);
         *state = UiState {
             application,
+            readers,
             ..UiState::default()
         };
+    } else {
+        (*state).readers.retain(|reader| reader.window != window);
     }
 }
 
@@ -433,14 +448,35 @@ unsafe extern "C" fn change_preview(button: Widget, user_data: Widget) {
 }
 
 unsafe extern "C" fn open_reader(_button: Widget, user_data: Widget) {
-    let (application, index) = {
-        let state = &*(user_data.cast::<UiState>());
+    let state = &mut *(user_data.cast::<UiState>());
+    let index = {
         if state.window.is_null() {
             return;
         }
-        (state.application, state.selected_index)
+        state.selected_index
     };
-    show_reader(application, index);
+    show_reader(state, index);
+}
+
+unsafe extern "C" fn navigate_reader(button: Widget, user_data: Widget) {
+    let state = &mut *(user_data.cast::<UiState>());
+    let Some(reader) = state
+        .readers
+        .iter_mut()
+        .find(|reader| reader.previous_button == button || reader.next_button == button)
+    else {
+        return;
+    };
+    let direction = if reader.previous_button == button {
+        ReaderDirection::Previous
+    } else {
+        ReaderDirection::Next
+    };
+    let Some(index) = adjacent_message_index(reader.message_index, direction) else {
+        return;
+    };
+    reader.message_index = index;
+    update_reader(reader);
 }
 
 unsafe extern "C" fn select_message(list: Widget, row: Widget, user_data: Widget) {
@@ -512,8 +548,8 @@ unsafe extern "C" fn activate_message(list: Widget, row: Widget, user_data: Widg
     let Ok(index) = usize::try_from(gtk_list_box_row_get_index(row)) else {
         return;
     };
-    let application = {
-        let state = &*(user_data.cast::<UiState>());
+    let state = &mut *(user_data.cast::<UiState>());
+    {
         if state.window.is_null()
             || list != state.message_list
             || !DEMO_MESSAGES
@@ -522,10 +558,9 @@ unsafe extern "C" fn activate_message(list: Widget, row: Widget, user_data: Widg
         {
             return;
         }
-        state.application
-    };
+    }
     // Activation can identify a different row from the selected preview.
-    show_reader(application, index);
+    show_reader(state, index);
 }
 
 unsafe fn update_preview(state: &UiState) {
@@ -538,11 +573,11 @@ unsafe fn update_preview(state: &UiState) {
     gtk_label_set_text(state.preview_body, c_string(&preview).as_ptr());
 }
 
-unsafe fn show_reader(application: Application, index: usize) {
-    let Some(message) = DEMO_MESSAGES.get(index) else {
+unsafe fn show_reader(state: &mut UiState, index: usize) {
+    if DEMO_MESSAGES.get(index).is_none() {
         return;
-    };
-    let window = gtk_application_window_new(application);
+    }
+    let window = gtk_application_window_new(state.application);
     gtk_window_set_title(window, c_string("OPEN Mail — Reader").as_ptr());
     gtk_window_set_default_size(window, 640, 420);
     let content = gtk_box_new(ORIENTATION_VERTICAL, 10);
@@ -550,19 +585,67 @@ unsafe fn show_reader(application: Application, index: usize) {
     gtk_widget_set_margin_start(content, 18);
     gtk_widget_set_margin_end(content, 18);
     gtk_widget_set_margin_bottom(content, 16);
-    gtk_box_append(content, left_aligned_label(message.sender));
-    gtk_box_append(content, left_aligned_label(message.subject));
-    let preview = message
-        .preview_text()
-        .unwrap_or_else(|_| "Message text could not be decoded safely.".to_owned());
-    let body = gtk_label_new(c_string(&preview).as_ptr());
+    let sender = left_aligned_label("");
+    let subject = left_aligned_label("");
+    let body = gtk_label_new(c_string("").as_ptr());
     gtk_label_set_xalign(body, 0.0);
     gtk_label_set_wrap(body, 1);
     gtk_label_set_selectable(body, 1);
     gtk_widget_set_vexpand(body, 1);
+    gtk_box_append(content, sender);
+    gtk_box_append(content, subject);
     gtk_box_append(content, body);
+
+    let navigation = gtk_box_new(ORIENTATION_HORIZONTAL, 8);
+    let previous_button = button("Previous message");
+    let next_button = button("Next message");
+    open_mail_connect_signal(
+        previous_button,
+        c_string("clicked").as_ptr(),
+        Some(navigate_reader),
+        state_ptr(state),
+    );
+    open_mail_connect_signal(
+        next_button,
+        c_string("clicked").as_ptr(),
+        Some(navigate_reader),
+        state_ptr(state),
+    );
+    gtk_box_append(navigation, previous_button);
+    gtk_box_append(navigation, next_button);
+    gtk_box_append(content, navigation);
+
+    let mut reader = ReaderState {
+        window,
+        message_index: index,
+        sender,
+        subject,
+        body,
+        previous_button,
+        next_button,
+    };
+    update_reader(&mut reader);
+    state.readers.push(reader);
     gtk_window_set_child(window, content);
     gtk_window_present(window);
+}
+
+unsafe fn update_reader(reader: &mut ReaderState) {
+    let message = &DEMO_MESSAGES[reader.message_index];
+    gtk_label_set_text(reader.sender, c_string(message.sender).as_ptr());
+    gtk_label_set_text(reader.subject, c_string(message.subject).as_ptr());
+    let preview = message
+        .preview_text()
+        .unwrap_or_else(|_| "Message text could not be decoded safely.".to_owned());
+    gtk_label_set_text(reader.body, c_string(&preview).as_ptr());
+    gtk_widget_set_sensitive(
+        reader.previous_button,
+        adjacent_message_index(reader.message_index, ReaderDirection::Previous).is_some() as c_int,
+    );
+    gtk_widget_set_sensitive(
+        reader.next_button,
+        adjacent_message_index(reader.message_index, ReaderDirection::Next).is_some() as c_int,
+    );
 }
 
 unsafe fn left_aligned_label(text: &str) -> Widget {
