@@ -8,15 +8,15 @@ The active Cargo build contains only the read-only local EML inventory CLI and i
 
 ## Offline build
 
-Use a preinstalled Rust compiler, Cargo, rustfmt and Clippy. Python 3.9+ is used only by the dependency graph test, not the application. Do not fetch code or packages during build.
+Use a preinstalled Rust compiler, Cargo, rustfmt, Clippy and Python 3.9+. Do not fetch code or packages during build. The full prerequisites, command sequence, CLI usage and current desktop limitations are in the [Linux build guide](docs/BUILDING.md).
 
 ```sh
 sh scripts/check-offline.sh
-cargo build --offline --locked
+cargo build --offline --locked --bin open_mail
 cargo run --offline --locked --bin open_mail -- inventory fixtures
 ```
 
-The committed lockfile is a minimal proposed lockfile; verify against actual Cargo before accepting the build. Compilation and runtime are pending. The graph check uses an empty temporary Cargo cache; also verify under network isolation.
+The P01 clean-cache helper, tests and synthetic fixture run pass under the network-restricted command runner. Independent QA recommends acceptance; maintainer acceptance remains pending. See [P01 execution evidence](evidence/P01-run.md), [QA review](evidence/P01-qa-review.md) and [status](docs/STATUS.md). A successful CLI build is not a desktop application acceptance result.
 
 ## Engineering policy
 

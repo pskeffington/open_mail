@@ -1,15 +1,29 @@
 # Status
 
-Baseline main 5561a006ae3370505f5905c34b327dcfd3ab727e: read-only inventory CLI, tests and optional GTK4 Rust demo. Cargo manifest declared an external gtk4 crate; lockfile absent. User requested in-house lightweight dependencies and cryptographic exception review.
+## Current checkout and build-guide update (2026-11-29)
 
-Current pass: external Cargo dependency removed; active CLI only; former GUI source preserved and excluded via autobins=false. Added offline configuration, minimal lockfile and clean-cache build/graph-check script. Security and platform exception register, roadmap and instructions updated. No external libraries added. No code executed against live accounts.
+Upstream `main` source commit inspected: `e76d749be7ebcc0414e945a0cdfcb7ac0a314c76`, with root tree `5635fdbc71b262801f10cd418feb7ab25807c009`. The local tracked source tree matched that upstream tree exactly. The shell could not resolve `github.com`, so the upstream Git history could not be cloned; the local branch `codex/build-instructions` starts from a clearly labeled snapshot commit `afc0592a2427506ddbeba68fbc7bd815f6fcae9d`, not the upstream commit.
 
-P01 READY / execution pending. P02 NOT STARTED under new platform policy; prior UI prototype remains unverified. P06 security dependency review documented, integration pending explicit decision and independent tests. P03–P05 and P07–P12 NOT STARTED.
+Added `docs/BUILDING.md` and linked it from the README. The guide distinguishes the current P01 inventory CLI from the planned Outlook 2000-inspired desktop application and documents the offline build, CLI usage, P01 quality helper, and network-isolation requirement.
 
-Environment inspection: cargo and rustc unavailable; cc and pkg-config present. No Rust compilation, Clippy, lockfile generation, desktop runtime, crypto, network, CI or regression tests observed. Do not treat authored lockfile or script as passing execution. No agents independently launched.
+Observed host: Linux x86_64; `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)`, stable toolchain `stable-x86_64-unknown-linux-gnu`, `rustfmt 1.11.0-stable`, Clippy `0.1.100`, Python `3.14.10`.
 
-Next: run P01 on pre-provisioned Linux toolchain in isolated network; verify committed lockfile. Review system OpenSSL/CA/keyring and native GUI adapter policy. Blocked security/GUI integrations do not block offline parser and data design after P01.
+P01 execution: `sh scripts/check-offline.sh` exited 0 twice, including under this command runner's restricted-network sandbox. Formatting, Clippy, locked all-target build, both inventory tests, repository-only Cargo graph and the synthetic fixture inventory passed. Socket probes for IPv4, IPv6 and packet sockets were denied by the runner with `EPERM`. The debug and release CLI builds succeeded. Release baseline: 479,952 bytes; linked to `libgcc_s`, `libc` and the ELF loader; one 297-byte fixture inventory measured 0.004241 seconds and 16,856 KiB child peak RSS on this host. Fixture SHA-256: `94383bc5d42ae55e4e326379694fd6633d332eccf70da6c1b4bed3e4750820b9`.
+
+P01 is **REVIEW**: implementation-side execution passed and independent QA recommends acceptance. Maintainer acceptance is pending. Do not advance to P02/P03 until acceptance is recorded. The current binary remains only the read-only inventory CLI; no desktop or release acceptance is implied. Details: `evidence/P01-run.md` and `evidence/P01-qa-review.md`.
+
+## Initial scaffold status (baseline 5561a006ae3370505f5905c34b327dcfd3ab727e)
+
+Read-only inventory CLI, tests and optional GTK4 Rust demo. Cargo manifest declared an external gtk4 crate; lockfile absent. User requested in-house lightweight dependencies and cryptographic exception review.
+
+At that historical checkpoint, the external Cargo dependency had been removed; active CLI only; former GUI source preserved and excluded via autobins=false. Added offline configuration, minimal lockfile and clean-cache build/graph-check script. Security and platform exception register, roadmap and instructions updated. No external libraries added. No code executed against live accounts.
+
+At that checkpoint P01 was READY / execution pending. P02 NOT STARTED under new platform policy; prior UI prototype remains unverified. P06 security dependency review documented, integration pending explicit decision and independent tests. P03–P05 and P07–P12 NOT STARTED.
+
+Initial environment inspection at that scaffold baseline found cargo and rustc unavailable; cc and pkg-config were present. No Rust compilation, Clippy, lockfile generation, desktop runtime, crypto, network, CI or regression tests had been observed at that time. Do not treat authored lockfile or script as passing execution. No agents independently launched.
+
+Next at that checkpoint: run P01 on a pre-provisioned Linux toolchain in isolated network; verify the committed lockfile. Review system OpenSSL/CA/keyring and native GUI adapter policy. Blocked security/GUI integrations do not block offline parser and data design after P01.
 
 ## Engineering governance update
 
-Baseline 4569dbaa6d08aed70d6dd33406a0876751717365 inspected. Added detailed P01–P12 pass gates, 28 planned QA checks, review/maintainer standards, role assignments and evidence templates. No application code, dependency graph or license changes. No build or tests performed and no agents independently launched in this documentation pass. P01 remains READY / execution pending on a provisioned Linux host; P06 REVIEW only, system exceptions not yet approved. P02 requires platform ABI approval. Gate register: docs/GATE_REGISTER.tsv. Next task: P01 execution; independent review of P06 design may proceed without linking or networking.
+At that governance update, baseline 4569dbaa6d08aed70d6dd33406a0876751717365 was inspected and detailed P01–P12 pass gates, 28 planned QA checks, review/maintainer standards, role assignments and evidence templates were added. No application code, dependency graph or license changes were made in that documentation pass. P01 was READY / execution pending; P06 was REVIEW only and system exceptions were not approved. P02 requires platform ABI approval. The current P01 execution evidence and reviewer state are recorded above.
