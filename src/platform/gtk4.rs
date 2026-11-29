@@ -532,7 +532,10 @@ unsafe fn update_preview(state: &UiState) {
     let message = &DEMO_MESSAGES[state.selected_index];
     gtk_label_set_text(state.preview_sender, c_string(message.sender).as_ptr());
     gtk_label_set_text(state.preview_subject, c_string(message.subject).as_ptr());
-    gtk_label_set_text(state.preview_body, c_string(message.preview).as_ptr());
+    let preview = message.preview_text().unwrap_or_else(|_| {
+        "Preview unavailable: message text could not be decoded safely.".to_owned()
+    });
+    gtk_label_set_text(state.preview_body, c_string(&preview).as_ptr());
 }
 
 unsafe fn show_reader(application: Application, index: usize) {
@@ -549,7 +552,10 @@ unsafe fn show_reader(application: Application, index: usize) {
     gtk_widget_set_margin_bottom(content, 16);
     gtk_box_append(content, left_aligned_label(message.sender));
     gtk_box_append(content, left_aligned_label(message.subject));
-    let body = gtk_label_new(c_string(message.body).as_ptr());
+    let preview = message
+        .preview_text()
+        .unwrap_or_else(|_| "Message text could not be decoded safely.".to_owned());
+    let body = gtk_label_new(c_string(&preview).as_ptr());
     gtk_label_set_xalign(body, 0.0);
     gtk_label_set_wrap(body, 1);
     gtk_label_set_selectable(body, 1);
