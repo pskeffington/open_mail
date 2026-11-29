@@ -1,6 +1,7 @@
 use open_mail::message_format::{
-    parse, LineEnding, ParseError, TransferEncoding, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
-    MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES,
+    decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, DecodeError,
+    LineEnding, ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES,
+    MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -168,4 +169,229 @@ fn rejects_malformed_comments_and_split_tokens() {
     raw.extend(std::iter::repeat_n(b')', 33));
     raw.extend_from_slice(b"\n\nbody");
     assert_eq!(parse(&raw), Err(ParseError::InvalidMimeComment));
+}
+
+#[test]
+fn decodes_synthetic_base64_fixture_to_exact_bytes() {
+    let raw = include_bytes!("../fixtures/messages/p03b_base64.eml");
+    let body = raw
+        .windows(2)
+        .position(|bytes| bytes == b"\n\n")
+        .expect("separator");
+    let body = &raw[body + 2..];
+    assert_eq!(
+        decode_base64(body).expect("strict base64 body"),
+        b"Hello caf\xc3\xa9\n"
+    );
+}
+
+#[test]
+fn decodes_synthetic_quoted_printable_fixture_to_exact_bytes() {
+    let raw = include_bytes!("../fixtures/messages/p03b_qp.eml");
+    let body = raw
+        .windows(2)
+        .position(|bytes| bytes == b"\n\n")
+        .expect("separator");
+    let body = &raw[body + 2..];
+    assert_eq!(
+        decode_quoted_printable(body).expect("strict quoted-printable body"),
+        b"Hello caf\xc3\xa9\nsoftbreak"
+    );
+}
+
+#[test]
+fn rejects_noncanonical_base64_padding_and_line_wrapping() {
+    for invalid in [
+        &b"A==="[..],
+        &b"Zh=="[..], // non-zero unused padding bits
+        &b"Zm9="[..], // non-zero unused padding bits
+        &b"Zm9vA==="[..],
+    ] {
+        assert_eq!(decode_base64(invalid), Err(DecodeError::InvalidBase64));
+    }
+    assert_eq!(decode_base64(b"Zg=="), Ok(b"f".to_vec()));
+    assert_eq!(decode_base64(b"Zm8="), Ok(b"fo".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v"), Ok(b"foo".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v\r\nYmFy"), Ok(b"foobar".to_vec()));
+    assert_eq!(decode_base64(b"Zm9v!"), Ok(b"foo".to_vec()));
+}
+
+#[test]
+fn rejects_malformed_quoted_printable_escapes_and_lines() {
+    for invalid in [&b"="[..], &b"=A"[..], &b"=XZ"[..], &b"bare\rreturn"[..]] {
+        assert_eq!(
+            decode_quoted_printable(invalid),
+            Err(DecodeError::InvalidQuotedPrintable)
+        );
+    }
+    assert_eq!(
+        decode_quoted_printable(b"safe=20text\r\nnext=\r\nline"),
+        Ok(b"safe text\r\nnextline".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"line \t\r\nnext"),
+        Ok(b"line\r\nnext".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"first\r\nsecond"),
+        Ok(b"first\r\nsecond".to_vec())
+    );
+    assert_eq!(decode_quoted_printable(b"=20\r\n"), Ok(b" \r\n".to_vec()));
+    assert_eq!(decode_quoted_printable(b"=09\r\n"), Ok(b"\t\r\n".to_vec()));
+    assert_eq!(decode_quoted_printable(b"A=20=\r\n"), Ok(b"A ".to_vec()));
+    assert_eq!(
+        decode_quoted_printable(b"hello =\r\nworld"),
+        Ok(b"hello world".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"first= \r\nsecond"),
+        Err(DecodeError::InvalidQuotedPrintable)
+    );
+    assert_eq!(
+        decode_quoted_printable(b"first=\t \r\nsecond"),
+        Err(DecodeError::InvalidQuotedPrintable)
+    );
+}
+
+#[test]
+fn transfer_decoders_enforce_input_and_output_limits() {
+    let too_large = vec![b'A'; MAX_TRANSFER_INPUT_BYTES + 1];
+    assert_eq!(decode_base64(&too_large), Err(DecodeError::InputTooLarge));
+    assert_eq!(
+        decode_quoted_printable(&too_large),
+        Err(DecodeError::InputTooLarge)
+    );
+
+    let encoded_len = MAX_DECODED_BODY_BYTES.div_ceil(3) * 4 + 4;
+    let mut encoded = Vec::with_capacity(encoded_len + encoded_len / 76 * 2);
+    for _ in 0..encoded_len / 76 {
+        encoded.extend_from_slice(&[b'A'; 76]);
+        encoded.extend_from_slice(b"\r\n");
+    }
+    encoded.extend(std::iter::repeat_n(b'A', encoded_len % 76));
+    assert_eq!(decode_base64(&encoded), Err(DecodeError::OutputTooLarge));
+    let mut expanded = Vec::with_capacity(MAX_DECODED_BODY_BYTES + MAX_DECODED_BODY_BYTES / 76 * 2);
+    for _ in 0..(MAX_DECODED_BODY_BYTES + 1) / 76 {
+        expanded.extend_from_slice(&[b'A'; 76]);
+        expanded.extend_from_slice(b"\r\n");
+    }
+    expanded.extend(std::iter::repeat_n(b'A', (MAX_DECODED_BODY_BYTES + 1) % 76));
+    assert_eq!(
+        decode_quoted_printable(&expanded),
+        Err(DecodeError::OutputTooLarge)
+    );
+}
+
+#[test]
+fn decodes_rfc2047_q_and_b_words_to_utf8() {
+    assert_eq!(
+        decode_unstructured_header_value(b" caf =?UTF-8?Q?=C3=A9?="),
+        Ok(" caf é".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?B?Y2Fmw6k=?="),
+        Ok("café".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?ISO-8859-1?B?Y2Fm6Q==?="),
+        Ok("café".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8*en?Q?hello?="),
+        Ok("hello".to_owned())
+    );
+}
+
+#[test]
+fn joins_adjacent_encoded_words_and_preserves_plain_ascii() {
+    assert_eq!(
+        decode_unstructured_header_value(b"subject: =?UTF-8?Q?first?= \t=?UTF-8?Q?_second?= tail"),
+        Ok("subject: first second tail".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"literal=?UTF-8?Q?word?= text"),
+        Ok("literal=?UTF-8?Q?word?= text".to_owned())
+    );
+    for malformed in [
+        &b"=?UTF-8?Q?bad=ZZ?="[..],
+        &b"=?UTF-8?Q?x?=suffix"[..],
+        &b"=?UTF-8?Q?unterminated"[..],
+    ] {
+        assert_eq!(
+            decode_unstructured_header_value(malformed),
+            Ok(String::from_utf8_lossy(malformed).into_owned())
+        );
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?Q?foo?= =?UTF-8?Q?bad=ZZ?="),
+        Ok("foo =?UTF-8?Q?bad=ZZ?=".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?X-UNKNOWN?Q?value?=suffix"),
+        Ok("=?X-UNKNOWN?Q?value?=suffix".to_owned())
+    );
+    for invalid_language in [
+        &b"=?UTF-8*bad!tag?Q?hello?="[..],
+        &b"=?UTF-8*?Q?hello?="[..],
+        &b"=?UTF-8*en*us?Q?hello?="[..],
+        &b"=?UTF-8*en--US?Q?hello?="[..],
+        &b"=?UTF-8*en-US1?Q?hello?="[..],
+    ] {
+        assert_eq!(
+            decode_unstructured_header_value(invalid_language),
+            Ok(String::from_utf8_lossy(invalid_language).into_owned())
+        );
+    }
+}
+
+#[test]
+fn rejects_malformed_or_unsupported_encoded_words() {
+    for (input, expected) in [
+        (
+            &b"=?UTF-8?X?value?="[..],
+            DecodeError::UnsupportedEncodedWordEncoding,
+        ),
+        (
+            &b"=?UTF-8?X-FOO?value?="[..],
+            DecodeError::UnsupportedEncodedWordEncoding,
+        ),
+        (
+            &b"=?X-UNKNOWN?Q?value?="[..],
+            DecodeError::UnsupportedCharset,
+        ),
+        (&b"=?UTF-8?Q?=C3?="[..], DecodeError::InvalidCharsetData),
+        (&b"=?UTF-8?Q?=1B?="[..], DecodeError::InvalidCharsetData),
+        (
+            &b"=?UTF-8?Q?=E2=80=AE?="[..],
+            DecodeError::InvalidCharsetData,
+        ),
+    ] {
+        assert_eq!(decode_unstructured_header_value(input), Err(expected));
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF/8?Q?value?="),
+        Ok("=?UTF/8?Q?value?=".to_owned())
+    );
+    for malformed in [&b"=?UTF-8?B?Y2Fm*6k=?="[..], &b"=?UTF-8?Q?space here?="[..]] {
+        assert_eq!(
+            decode_unstructured_header_value(malformed),
+            Ok(String::from_utf8_lossy(malformed).into_owned())
+        );
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?Q?=ZZ?="),
+        Ok("=?UTF-8?Q?=ZZ?=".to_owned())
+    );
+
+    let max_word = format!("=?UTF-8?Q?{}?=", "a".repeat(63));
+    assert_eq!(
+        decode_unstructured_header_value(max_word.as_bytes()),
+        Ok("a".repeat(63))
+    );
+    let word = format!("=?UTF-8?Q?{}?=", "a".repeat(64));
+    assert_eq!(decode_unstructured_header_value(word.as_bytes()), Ok(word));
+    assert_eq!(
+        decode_unstructured_header_value(b"raw \xff header"),
+        Err(DecodeError::InvalidHeaderText)
+    );
 }

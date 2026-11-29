@@ -31,3 +31,9 @@ Next at that checkpoint: run P01 on a pre-provisioned Linux toolchain in isolate
 ## Engineering governance update
 
 At that governance update, baseline 4569dbaa6d08aed70d6dd33406a0876751717365 was inspected and detailed P01–P12 pass gates, 28 planned QA checks, review/maintainer standards, role assignments and evidence templates were added. No application code, dependency graph or license changes were made in that documentation pass. P01 was READY / execution pending; P06 was REVIEW only and system exceptions were not approved. P02 requires platform ABI approval. The current P01 execution evidence and reviewer state are recorded above.
+
+## P03b transfer decoder candidate (2026-11-29)
+
+Current candidate baseline is `aa04abf0a2a64a8be660a7b8f67466643df24dc2`. Standalone bounded base64 and quoted-printable byte decoders were added without changing P03a parsing. Implementation checks passed; independent verification and review are PENDING. See `evidence/P03b.md`. P03 remains IN PROGRESS; multipart, encoded words, charset decoding and P04 storage are not accepted.
+
+P03b encoded-word continuation is on `codex/p03b-encoded-words`, stacked on transfer-decoder PR #7. It adds a bounded unstructured-header RFC 2047 API for B/Q encodings and UTF-8, US-ASCII, and ISO-8859-1 only. It does not decode structured address fields or body charsets. Malformed syntax remains literal, while unsupported charsets and invalid decoded bytes are errors; callers must fall back to original raw field bytes on error. C0/C1 and bidi formatting controls are rejected. Independent re-review is pending; see the branch evidence and tests.
