@@ -6,7 +6,7 @@ Application code uses Rust std and repository-local modules only. All proposed n
 
 | Pass | Prerequisites | Deliverable / acceptance | Status |
 |---|---|---|---|
-| P01 | Source baseline | Offline locked CLI/core build with empty Cargo cache, graph check, fmt/Clippy/tests and actual inventory run | READY; execution pending |
+| P01 | Source baseline | Offline locked CLI/core build with empty Cargo cache, graph check, fmt/Clippy/tests and actual inventory run | REVIEW; execution passed, QA recommends acceptance, maintainer decision pending |
 | P02 | P01, platform decision | In-house native system-ABI adapter and original desktop layout; menus, shortcuts/folders, bottom/right/hidden preview, reader; actual Linux keyboard/runtime evidence | NOT STARTED; legacy prototype preserved |
 | P03 | P01 | In-house bounded RFC message/MIME parser; plain text, encoded headers, multipart, Unicode and malformed inputs; no code execution | NOT STARTED |
 | P04 | P03 | Local file-backed message store, immutable EML, metadata, folders/flags/search, atomic updates and restore | NOT STARTED |

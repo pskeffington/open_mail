@@ -1,5 +1,5 @@
 pass	workstream	owner	prerequisites	reviewer	status	exit_gate	evidence
-P01	Foundation	Platform	none	QA	READY	Offline dependency graph and locked CLI build	evidence/P01.md
+P01	Foundation	Platform	none	QA	REVIEW	Offline dependency graph and locked CLI build	evidence/P01-run.md
 P02	Native interface	Desktop	P01; platform ABI approval	UX/QA	NOT STARTED	Classic layout on actual Linux desktop	evidence/P02.md
 P03	Message format	Parser	P01	QA/Security	NOT STARTED	Bounded RFC message and MIME processing	evidence/P03.md
 P04	Local persistence	Storage	P03	QA/Security	NOT STARTED	Immutable mail, folder state, search, recovery	evidence/P04.md
