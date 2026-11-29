@@ -226,15 +226,31 @@ fn rejects_malformed_quoted_printable_escapes_and_lines() {
     }
     assert_eq!(
         decode_quoted_printable(b"safe=20text\r\nnext=\r\nline"),
-        Ok(b"safe textnextline".to_vec())
+        Ok(b"safe text\r\nnextline".to_vec())
     );
     assert_eq!(
         decode_quoted_printable(b"line \t\r\nnext"),
-        Ok(b"linenext".to_vec())
+        Ok(b"line\r\nnext".to_vec())
     );
-    assert_eq!(decode_quoted_printable(b"=20\r\n"), Ok(b" ".to_vec()));
-    assert_eq!(decode_quoted_printable(b"=09\r\n"), Ok(b"\t".to_vec()));
+    assert_eq!(
+        decode_quoted_printable(b"first\r\nsecond"),
+        Ok(b"first\r\nsecond".to_vec())
+    );
+    assert_eq!(decode_quoted_printable(b"=20\r\n"), Ok(b" \r\n".to_vec()));
+    assert_eq!(decode_quoted_printable(b"=09\r\n"), Ok(b"\t\r\n".to_vec()));
     assert_eq!(decode_quoted_printable(b"A=20=\r\n"), Ok(b"A ".to_vec()));
+    assert_eq!(
+        decode_quoted_printable(b"hello =\r\nworld"),
+        Ok(b"hello world".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"first= \r\nsecond"),
+        Ok(b"firstsecond".to_vec())
+    );
+    assert_eq!(
+        decode_quoted_printable(b"first=\t \r\nsecond"),
+        Ok(b"firstsecond".to_vec())
+    );
 }
 
 #[test]
@@ -280,6 +296,10 @@ fn decodes_rfc2047_q_and_b_words_to_utf8() {
         decode_unstructured_header_value(b"=?ISO-8859-1?B?Y2Fm6Q==?="),
         Ok("café".to_owned())
     );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8*en?Q?hello?="),
+        Ok("hello".to_owned())
+    );
 }
 
 #[test]
@@ -317,6 +337,10 @@ fn rejects_malformed_or_unsupported_encoded_words() {
     for (input, expected) in [
         (
             &b"=?UTF-8?X?value?="[..],
+            DecodeError::UnsupportedEncodedWordEncoding,
+        ),
+        (
+            &b"=?UTF-8?X-FOO?value?="[..],
             DecodeError::UnsupportedEncodedWordEncoding,
         ),
         (

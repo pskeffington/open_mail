@@ -281,7 +281,7 @@ fn decode_encoded_word(input: &[u8], start: usize) -> Result<(usize, Vec<u8>), D
     let encoding = &candidate[encoding_start..encoding_end];
     let encoded_text = &candidate[text_start..text_end];
     if !charset.iter().copied().all(is_encoded_word_token_byte)
-        || !encoding.iter().all(u8::is_ascii_alphabetic)
+        || !encoding.iter().copied().all(is_encoded_word_token_byte)
         || !encoded_text
             .iter()
             .all(|byte| (33..=126).contains(byte) && *byte != b'?')
@@ -384,17 +384,24 @@ fn is_encoded_word_token_byte(byte: u8) -> bool {
 }
 
 fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
-    if charset.eq_ignore_ascii_case(b"UTF-8") {
+    let base_charset = charset
+        .split(|byte| *byte == b'*')
+        .next()
+        .unwrap_or(charset);
+    if base_charset.eq_ignore_ascii_case(b"UTF-8") {
         std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidCharsetData)?;
         return Ok(bytes.to_vec());
     }
-    if charset.eq_ignore_ascii_case(b"US-ASCII") || charset.eq_ignore_ascii_case(b"ASCII") {
+    if base_charset.eq_ignore_ascii_case(b"US-ASCII") || base_charset.eq_ignore_ascii_case(b"ASCII")
+    {
         if !bytes.is_ascii() {
             return Err(DecodeError::InvalidCharsetData);
         }
         return Ok(bytes.to_vec());
     }
-    if charset.eq_ignore_ascii_case(b"ISO-8859-1") || charset.eq_ignore_ascii_case(b"LATIN1") {
+    if base_charset.eq_ignore_ascii_case(b"ISO-8859-1")
+        || base_charset.eq_ignore_ascii_case(b"LATIN1")
+    {
         let mut output = String::with_capacity(bytes.len());
         for byte in bytes {
             output.push(char::from(*byte));
@@ -545,6 +552,28 @@ pub fn decode_quoted_printable(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
                     line_len = 0;
                     continue;
                 }
+                if next == b' ' || next == b'\t' {
+                    let mut lookahead = offset + 1;
+                    while input
+                        .get(lookahead)
+                        .is_some_and(|byte| matches!(*byte, b' ' | b'\t'))
+                    {
+                        lookahead += 1;
+                    }
+                    if input
+                        .get(lookahead..)
+                        .is_some_and(|tail| tail.starts_with(b"\r\n"))
+                    {
+                        if line_len > 75 {
+                            return Err(DecodeError::InvalidQuotedPrintable);
+                        }
+                        flush_pending_whitespace(&mut output, &mut pending_whitespace)?;
+                        offset = lookahead + 2;
+                        line_len = 0;
+                        continue;
+                    }
+                    return Err(DecodeError::InvalidQuotedPrintable);
+                }
                 let Some(&third) = input.get(offset + 2) else {
                     return Err(DecodeError::InvalidQuotedPrintable);
                 };
@@ -561,6 +590,8 @@ pub fn decode_quoted_printable(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
                     return Err(DecodeError::InvalidQuotedPrintable);
                 }
                 pending_whitespace.clear();
+                push_decoded(&mut output, b'\r')?;
+                push_decoded(&mut output, b'\n')?;
                 offset += 2;
                 line_len = 0;
                 continue;
