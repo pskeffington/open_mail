@@ -7,7 +7,7 @@ Reference: Kansas State University Physics, [Using Outlook 2000](https://jrm.phy
 Top: File, Edit, View, Go, Tools, Actions, Help; compact toolbar and contextual commands.
 Left: independent shortcut bar and collapsible folder list (local and provider folders).
 Center/right: dense sortable message table (sender, subject, date, status, attachment/flag); lower resizable preview pane by default. Optional side-by-side or hidden preview. Status bar at bottom: current folder, unread count, connection/sync status.
-Double-click or keyboard activation opens an independent reader. New/reply opens native compose; draft and send state visible. Use native widgets, scalable font, keyboard focus, accessibility names and user-configurable pane dimensions. GTK4 is prototype choice pending P01/P02 tests.
+Double-click or keyboard activation opens an independent reader. New/reply opens native compose; draft and send state visible. Use native widgets, scalable font, keyboard focus, accessibility names and user-configurable pane dimensions. GTK4 system C ABI is approved for P02 implementation under ADR 0001; actual P02 runtime and accessibility checks remain pending.
 
 ## Capability crosswalk
 

@@ -1,6 +1,6 @@
 # Dependency sovereignty and cryptographic boundary
 
-Decision date: 2026-11-29. The maintainer directed all application functionality to be built in-house, as lightweight as possible, with no reach into other repositories. Security exception review requested. This policy replaces the earlier candidate Rust library list. The dependency selections below are proposals for explicit qualification, not approved integrations or observed builds.
+Decision date: 2026-11-29. The maintainer directed all application functionality to be built in-house, as lightweight as possible, with no reach into other repositories. Security exception review requested. This policy replaces the earlier candidate Rust library list. The GTK4 system C ABI is approved for P02 implementation only under ADR 0001. Other proposed native/security integrations require explicit approval and qualification; this policy does not certify an observed desktop runtime.
 
 ## Enforceable application-code policy
 
@@ -8,7 +8,7 @@ Decision date: 2026-11-29. The maintainer directed all application functionality
 - Rust standard library and repository-local code only for the active core. Repository-owned modules may become local path crates when justified.
 - No implicit network access in Cargo, CI or build scripts. Use a pre-provisioned local compiler, linker, OS headers and test tools. Do not pull images or invoke external repository-based CI actions during an offline build.
 - Record native shared libraries and indirect runtime dependencies separately from Cargo graph. A zero-crate build is not a zero-system-dependency build. System ABI integration, toolchain and platform packages require inventory and review. Do not copy their source into this repo.
-- Existing GTK Rust-binding prototype remains at src/bin/desktop.rs as a historical design reference, excluded from Cargo's target graph. Do not resurrect gtk4 as a Cargo dependency. Implement original native UI behavior via a narrow system API adapter after a platform ABI decision (GTK4 C ABI candidate); if all external platform libraries are forbidden, stop and obtain a decision before selecting a display/text/accessibility stack.
+- Existing GTK Rust-binding prototype remains at src/bin/desktop.rs as a historical design reference, excluded from Cargo's target graph. Do not resurrect gtk4 as a Cargo dependency. Implement original native UI behavior only via the approved GTK4 system C ABI, a narrow repository-authored C shim and safe Rust wrapper, as specified in [ADR 0001](adr/0001-native-ui-gtk4-c-abi.md). This approval excludes the CLI, transport, credentials and cryptography; actual Linux runtime, accessibility, ABI/link inventory and release qualification remain required. Any alternative toolkit or expanded ABI scope requires a new decision.
 - Prefer simple data structures and std::fs/std::io; measure executable size, RSS, startup time and mailbox-search performance before expanding dependencies. Do not rewrite a full database engine prematurely.
 
 ## Security dependency decision register
@@ -56,4 +56,4 @@ References:
 - https://curl.se/libcurl/c/CURLOPT_SSL_VERIFYHOST.html
 - https://gnupg.org/documentation/manuals/gpgme/Introduction.html
 
-Status: review only; no system crypto, credential or GUI library integrated by this pass.
+Status: P02 GTK4 C ABI approved for implementation only; GUI integration and runtime qualification are separate gates. All security-facility selections remain under review; no crypto, credential or authenticated networking integration is authorized by this decision.
