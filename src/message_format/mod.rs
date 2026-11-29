@@ -547,7 +547,7 @@ pub fn decode_quoted_printable(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
                     if input.get(offset + 2) != Some(&b'\n') || line_len > 75 {
                         return Err(DecodeError::InvalidQuotedPrintable);
                     }
-                    pending_whitespace.clear();
+                    flush_pending_whitespace(&mut output, &mut pending_whitespace)?;
                     offset += 3;
                     line_len = 0;
                     continue;

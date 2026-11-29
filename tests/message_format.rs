@@ -245,11 +245,11 @@ fn rejects_malformed_quoted_printable_escapes_and_lines() {
     );
     assert_eq!(
         decode_quoted_printable(b"first= \r\nsecond"),
-        Ok(b"firstsecond".to_vec())
+        Err(DecodeError::InvalidQuotedPrintable)
     );
     assert_eq!(
         decode_quoted_printable(b"first=\t \r\nsecond"),
-        Ok(b"firstsecond".to_vec())
+        Err(DecodeError::InvalidQuotedPrintable)
     );
 }
 
