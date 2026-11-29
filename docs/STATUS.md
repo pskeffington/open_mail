@@ -45,3 +45,8 @@ A bounded `parse_mime()` candidate is recorded in `evidence/P03c.md`. It parses 
 ## P03d Content-Disposition metadata candidate (2026-11-29)
 
 A typed disposition metadata follow-on is in progress on `codex/p03d-disposition`; see `evidence/P03d.md`. The API classifies attachment/inline/unknown tokens and preserves bounded raw parameter values, including uninterpreted `filename*`. Filename decoding/safe save, charset conversion, inert preview, independent review and full P03 acceptance remain pending. P04 is still gated on accepted P03.
+
+
+## P03e charset decoding and inert text preview candidate (2026-11-29)
+
+On `codex/p03e-text-preview`, `build_text_preview()` transfer-decodes then strictly converts UTF-8, US-ASCII, or ISO-8859-1 into inert text; it rejects unsupported/ambiguous charsets, malformed line endings, controls, bidi formatting controls, and unknown transfer encodings. It selects only eligible `text/plain`, uses the last supported alternative in `multipart/alternative`, skips attachments/digest/related/HTML, and does not integrate with the desktop UI. Evidence and tests are being prepared; independent review and overall P03 acceptance remain pending. P04 remains gated on accepted P03.

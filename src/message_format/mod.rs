@@ -129,8 +129,12 @@ pub enum DecodeError {
     InvalidQuotedPrintable,
     InvalidEncodedWord,
     UnsupportedEncodedWordEncoding,
+    UnsupportedTransferEncoding,
     UnsupportedCharset,
     InvalidCharsetData,
+    InvalidTextControl,
+    InvalidTextLineEnding,
+    NoPreviewText,
     InvalidHeaderText,
     HeaderValueTooLarge,
 }
@@ -148,8 +152,14 @@ impl fmt::Display for DecodeError {
             Self::UnsupportedEncodedWordEncoding => {
                 "encoded header word uses an unsupported encoding"
             }
-            Self::UnsupportedCharset => "encoded header word uses an unsupported character set",
-            Self::InvalidCharsetData => "encoded header word contains invalid character data",
+            Self::UnsupportedTransferEncoding => "text body uses an unsupported transfer encoding",
+            Self::UnsupportedCharset => "data uses an unsupported character set",
+            Self::InvalidCharsetData => "data is invalid for the declared character set",
+            Self::InvalidTextControl => {
+                "text body contains a prohibited control or bidi formatting character"
+            }
+            Self::InvalidTextLineEnding => "text body contains a bare carriage return",
+            Self::NoPreviewText => "message has no supported inline plain-text body",
             Self::InvalidHeaderText => "unencoded header text is not valid ASCII",
             Self::HeaderValueTooLarge => "decoded header value exceeds the configured byte limit",
         };
@@ -165,6 +175,17 @@ pub use multipart::{
     MimeTransferEncoding, MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH,
     MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
 };
+
+/// Build bounded inert plain-text preview from a parsed MIME entity.
+///
+/// Transfer decoding precedes charset conversion. Only UTF-8, US-ASCII and
+/// ISO-8859-1 are supported; missing charset follows the MIME US-ASCII default.
+/// HTML, attachments, attached messages, remote resources and unknown
+/// dispositions are never rendered. For multipart/alternative, the last
+/// supported text/plain alternative is selected.
+pub fn build_text_preview(part: &MimePart<'_>) -> Result<String, DecodeError> {
+    multipart::build_text_preview(part)
+}
 
 /// Decode RFC 2047 encoded-words in an unstructured header field value.
 ///
@@ -428,7 +449,7 @@ fn valid_encoded_word_charset(charset: &[u8]) -> bool {
         .all(|subtag| (1..=8).contains(&subtag.len()) && subtag.iter().all(u8::is_ascii_alphabetic))
 }
 
-fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
     let base_charset = charset
         .split(|byte| *byte == b'*')
         .next()
