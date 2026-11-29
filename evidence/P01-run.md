@@ -1,6 +1,6 @@
 # P01 — offline build foundation execution
 
-Status: **REVIEW**. Platform execution passed; independent QA review and maintainer acceptance are pending. Do not advance dependent passes until acceptance is recorded.
+Status: **REVIEW**. Platform execution passed and independent QA recommends acceptance; maintainer acceptance is pending. Do not advance dependent passes until acceptance is recorded.
 
 Date: 2026-11-29.
 
