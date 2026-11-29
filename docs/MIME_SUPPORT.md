@@ -1,9 +1,13 @@
 # Message format support
 
-The current P03a parser validates a small header/plain-body subset. Standalone
-P03b transfer decoders are under review; they are not yet wired into `parse()`
-or the desktop. This remains a limited subset, not complete MIME/RFC 5322
-support. See `src/message_format/`, `evidence/P03a.md`, and `evidence/P03b.md`.
+The legacy `message_format::parse()` API validates the P03a
+header/plain-body subset and continues to accept only missing or `text/plain`
+Content-Type. The P03c candidate adds a separate `message_format::parse_mime()`
+API for bounded multipart structure and borrowed leaf body bytes; it does not
+change `parse()` and is not yet accepted as a complete P03 gate. Transfer
+decoders and body charset conversion remain separate stages. This is limited
+MIME support, not complete MIME/RFC 5322 support. See `src/message_format/`,
+`evidence/P03a.md`, and `evidence/P03b.md`.
 
 | Input | P03a behavior |
 |---|---|
@@ -14,7 +18,7 @@ support. See `src/message_format/`, `evidence/P03a.md`, and `evidence/P03b.md`.
 | Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bounded comments and CFWS around the token; bytes are not transformed |
 | `7bit` body | Bytes above `0x7f` are rejected |
 | Encoded words | Standalone unstructured-header decoder under review: B/Q with UTF-8, US-ASCII, ISO-8859-1; structured fields must be parsed before display decoding |
-| Body charsets, multipart, HTML | Unsupported by the top-level parser; non-plain media returns an explicit error |
+| Body charsets, multipart, HTML | Unsupported by legacy `parse()`; non-plain media returns an explicit error. Candidate `parse_mime()` parses bounded multipart structure only; it does not decode body charsets or render HTML |
 | Base64 and quoted-printable | Standalone bounded P03b byte decoders under review; MIME base64 ignores non-alphabet bytes; quoted-printable validates line breaks/escapes and removes literal transport padding; top-level parser still rejects these transfer declarations; see `evidence/P03b.md` |
 
 Limits: 8 MiB total input, 64 KiB header block including the separator, 998
@@ -39,6 +43,12 @@ bidi formatting controls, but is not a complete UI sanitization path.
 - `message_format::parse(&[u8])` is a pure function with typed `ParseError`
   variants. `ParsedMessage` borrows the original message and body; `Header`
   owns only its bounded field-name and unfolded-value bytes.
+- `message_format::parse_mime(&[u8])` is the candidate multipart API. It returns
+  borrowed leaf bodies and parsed headers/media types but does not transfer-
+  decode bodies or provide typed Content-Disposition/attachment metadata yet.
+  Content-Disposition syntax is checked while its original header remains
+  available. Attachment metadata extraction and disposition-specific handling
+  remain an unaccepted P03 follow-on; P03 stays IN PROGRESS.
 - There is no storage format or native interface in this module. It uses only
   Rust standard-library types and does not access the filesystem or network.
 - Run `cargo test --offline --locked --test message_format` for the parser
