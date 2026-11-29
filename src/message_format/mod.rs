@@ -171,9 +171,9 @@ impl std::error::Error for DecodeError {}
 
 mod multipart;
 pub use multipart::{
-    parse_mime, MimeDisposition, MimeDispositionKind, MimeMediaType, MimeParameter, MimePart,
-    MimeTransferEncoding, MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH,
-    MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
+    parse_mime, MimeDisposition, MimeDispositionKind, MimeFilenameError, MimeMediaType,
+    MimeParameter, MimePart, MimeTransferEncoding, MAX_DECODED_FILENAME_BYTES,
+    MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
 };
 
 /// Build bounded inert plain-text preview from a parsed MIME entity.
