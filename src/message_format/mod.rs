@@ -96,6 +96,7 @@ pub enum ParseError {
     DuplicateContentType,
     DuplicateTransferEncoding,
     UnsupportedContentType,
+    InvalidMimeComment,
     UnsupportedTransferEncoding,
     InvalidSevenBitBody,
 }
@@ -121,6 +122,7 @@ impl fmt::Display for ParseError {
                 "message has multiple Content-Transfer-Encoding fields"
             }
             Self::UnsupportedContentType => "only text/plain messages are supported",
+            Self::InvalidMimeComment => "MIME comment is malformed or exceeds the nesting limit",
             Self::UnsupportedTransferEncoding => {
                 "message uses an unsupported content transfer encoding"
             }
@@ -263,28 +265,53 @@ fn validate_content_headers(
             if content_type.is_some() {
                 return Err(ParseError::DuplicateContentType);
             }
-            content_type = Some(trim_ascii_whitespace(&header.value));
+            content_type = Some(header.value.as_slice());
         } else if header.name_eq_ascii("Content-Transfer-Encoding") {
             if transfer_encoding.is_some() {
                 return Err(ParseError::DuplicateTransferEncoding);
             }
-            transfer_encoding = Some(trim_ascii_whitespace(&header.value));
+            transfer_encoding = Some(header.value.as_slice());
         }
     }
 
     if let Some(value) = content_type {
-        let media_type = value.split(|byte| *byte == b';').next().unwrap_or_default();
-        if !trim_ascii_whitespace(media_type).eq_ignore_ascii_case(b"text/plain") {
+        // Consume tokens separately: removing comments must not join fragments
+        // such as te(comment)xt into a valid media type.
+        let value = skip_cfws(value)?;
+        let Some(rest) = consume_ascii_token(value, b"text") else {
+            return Err(ParseError::UnsupportedContentType);
+        };
+        let Some(rest) = skip_cfws(rest)?.strip_prefix(b"/") else {
+            return Err(ParseError::UnsupportedContentType);
+        };
+        let Some(rest) = consume_ascii_token(skip_cfws(rest)?, b"plain") else {
+            return Err(ParseError::UnsupportedContentType);
+        };
+        let rest = skip_cfws(rest)?;
+        // Parameters remain opaque in P03a; a later stage validates them.
+        if !rest.is_empty() && !rest.starts_with(b";") {
             return Err(ParseError::UnsupportedContentType);
         }
     }
 
-    let encoding = match transfer_encoding {
-        None => TransferEncoding::SevenBit,
-        Some(value) if value.eq_ignore_ascii_case(b"7bit") => TransferEncoding::SevenBit,
-        Some(value) if value.eq_ignore_ascii_case(b"8bit") => TransferEncoding::EightBit,
-        Some(value) if value.eq_ignore_ascii_case(b"binary") => TransferEncoding::Binary,
-        Some(_) => return Err(ParseError::UnsupportedTransferEncoding),
+    let encoding = if let Some(value) = transfer_encoding {
+        let value = skip_cfws(value)?;
+        let mut matched = None;
+        for (token, encoding) in [
+            (&b"7bit"[..], TransferEncoding::SevenBit),
+            (&b"8bit"[..], TransferEncoding::EightBit),
+            (&b"binary"[..], TransferEncoding::Binary),
+        ] {
+            if let Some(rest) = consume_ascii_token(value, token) {
+                if skip_cfws(rest)?.is_empty() {
+                    matched = Some(encoding);
+                    break;
+                }
+            }
+        }
+        matched.ok_or(ParseError::UnsupportedTransferEncoding)?
+    } else {
+        TransferEncoding::SevenBit
     };
 
     if encoding == TransferEncoding::SevenBit && body.iter().any(|byte| *byte > 0x7f) {
@@ -294,20 +321,53 @@ fn validate_content_headers(
     Ok(encoding)
 }
 
-fn trim_ascii_whitespace(mut value: &[u8]) -> &[u8] {
-    while value
-        .first()
-        .is_some_and(|byte| *byte == b' ' || *byte == b'\t')
-    {
+// Header length is already bounded by MAX_HEADER_BLOCK_BYTES. Limit comment
+// nesting separately, and scan iteratively so malicious nesting cannot recurse.
+const MAX_MIME_COMMENT_DEPTH: usize = 32;
+
+fn skip_cfws(mut value: &[u8]) -> Result<&[u8], ParseError> {
+    loop {
+        while value.first().is_some_and(|byte| matches!(*byte, b' ' | b'\t')) {
+            value = &value[1..];
+        }
+        if value.first() != Some(&b'(') {
+            return Ok(value);
+        }
         value = &value[1..];
+        let mut depth = 1;
+        while depth != 0 {
+            let Some((&byte, rest)) = value.split_first() else {
+                return Err(ParseError::InvalidMimeComment);
+            };
+            value = rest;
+            match byte {
+                b'(' => {
+                    depth += 1;
+                    if depth > MAX_MIME_COMMENT_DEPTH {
+                        return Err(ParseError::InvalidMimeComment);
+                    }
+                }
+                b')' => depth -= 1,
+                b'\\' => {
+                    // A quoted-pair escapes exactly one byte inside a comment.
+                    let Some((_, rest)) = value.split_first() else {
+                        return Err(ParseError::InvalidMimeComment);
+                    };
+                    value = rest;
+                }
+                _ => {}
+            }
+        }
     }
-    while value
-        .last()
-        .is_some_and(|byte| *byte == b' ' || *byte == b'\t')
-    {
-        value = &value[..value.len() - 1];
+}
+
+fn consume_ascii_token<'a>(value: &'a [u8], token: &[u8]) -> Option<&'a [u8]> {
+    let prefix = value.get(..token.len())?;
+    if prefix.eq_ignore_ascii_case(token) {
+        Some(&value[token.len()..])
+    } else {
+        None
     }
-    value
 }
 
 #[cfg(test)]

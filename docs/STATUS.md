@@ -12,7 +12,7 @@ P01 execution: `sh scripts/check-offline.sh` exited 0 twice, including under thi
 
 P01 is **ACCEPTED**: implementation-side execution, independent QA and code review passed, and the maintainer accepted the gate on 2026-11-29. P02 also has an explicit maintainer approval to evaluate and implement GTK4's system C ABI through a narrow repository-owned shim; the detailed ABI boundary is recorded in `docs/adr/0001-native-ui-gtk4-c-abi.md`. The current binary remains only the read-only inventory CLI; no desktop or release acceptance is implied. Details: `evidence/P01-run.md`, `evidence/P01-qa-review.md`, and `evidence/P01-maintainer-acceptance.md`.
 
-P03a has a bounded, byte-preserving header/plain-text parser candidate on `codex/p03a-parser`. Targeted and repository offline checks passed; independent QA and code review found no blocking parser findings. P03 remains **IN PROGRESS** and the P03a subpass remains **REVIEW** pending maintainer acceptance. The candidate does not decode MIME or provide a user-facing mail workflow; see `evidence/P03a.md`.
+P03a bounded byte-preserving parser: source implementation and original offline/independent review evidence recorded in `evidence/P03a.md`; MIME comment correction and regression tests await fresh offline checks and independent review. P03 remains IN PROGRESS and P03a remains REVIEW. Full MIME, persistence, and user workflow are not accepted.
 
 ## Initial scaffold status (baseline 5561a006ae3370505f5905c34b327dcfd3ab727e)
 

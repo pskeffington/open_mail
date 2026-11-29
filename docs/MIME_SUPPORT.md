@@ -10,8 +10,8 @@ verification evidence.
 | Header line endings | Consistent CRLF or LF-only within the header block; mixed endings and bare carriage returns are rejected |
 | Header fields | Order and duplicate non-singleton fields are preserved; duplicate `Content-Type` and `Content-Transfer-Encoding` fields are rejected as ambiguous; field names are validated; folded lines are unfolded by removing the line break and keeping continuation whitespace |
 | Header values and body | Exposed as bytes; no lossy conversion, charset conversion, or display-safety guarantee |
-| Content-Type | Missing or `text/plain` (case-insensitive; parameters retained but not interpreted) |
-| Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bytes are not transformed |
+| Content-Type | Missing or `text/plain` (case-insensitive; parameters retained but not interpreted; bounded comments and CFWS supported around media-type tokens) |
+| Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bounded comments and CFWS around the token; bytes are not transformed |
 | `7bit` body | Bytes above `0x7f` are rejected |
 | Encoded words, charsets, base64, quoted-printable, multipart, HTML | Unsupported; parse returns an explicit error for unsupported media/transfer encodings |
 
@@ -40,3 +40,5 @@ charset decoding; it must not change P03a's raw-byte behavior silently.
   media subset, hand-authored expected-byte fixtures, negative cases, and an
   explicit row above. Never turn body bytes into display text with lossy UTF-8
   conversion or execute HTML/attachments.
+
+MIME comments in the media-type and transfer-encoding token prefix are scanned iteratively, with maximum nesting depth 32; malformed or deeper comments are rejected. Comments cannot join split tokens. Parameter syntax/decoding remains outside P03a.

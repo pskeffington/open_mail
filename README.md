@@ -4,7 +4,7 @@ A lightweight standalone Rust mail client for Linux, based on the classic Outloo
 
 ## Current implementation
 
-The active Cargo build contains only the read-only local EML inventory CLI and its tests. No external Cargo dependencies. The earlier synthetic GTK Rust desktop prototype is retained at src/bin/desktop.rs as a reference, excluded from the active build. Native desktop implementation using repository-owned code and reviewed OS APIs is pending. No live transport, authentication, cryptography integration, full MIME parsing, persistence or sending.
+The active Cargo build includes the read-only local EML inventory CLI and a bounded P03a header/plain-body parser library. The parser is not a full MIME decoder and is not wired into the CLI workflow; see [message format support](docs/MIME_SUPPORT.md) and [review evidence](evidence/P03a.md). No external Cargo dependencies. The earlier synthetic GTK Rust desktop prototype is retained at src/bin/desktop.rs as a reference, excluded from the active build. Native desktop implementation using repository-owned code and reviewed OS APIs is pending. No live transport, authentication, cryptography integration, full MIME parsing, persistence or sending.
 
 ## Offline build
 

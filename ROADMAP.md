@@ -8,7 +8,7 @@ Application code uses Rust std and repository-local modules only. All proposed n
 |---|---|---|---|
 | P01 | Source baseline | Offline locked CLI/core build with empty Cargo cache, graph check, fmt/Clippy/tests and actual inventory run | ACCEPTED; execution and independent QA/code review passed; maintainer accepted |
 | P02 | P01, platform decision | In-house native system-ABI adapter and original desktop layout; menus, shortcuts/folders, bottom/right/hidden preview, reader; actual Linux keyboard/runtime evidence | NOT STARTED; GTK4 C ABI decision accepted, implementation pending |
-| P03 | P01 | In-house bounded RFC message/MIME parser; plain text, encoded headers, multipart, Unicode and malformed inputs; no code execution | IN PROGRESS; bounded P03a subset is under review |
+| P03 | P01 | In-house bounded RFC message/MIME parser; plain text, encoded headers, multipart, Unicode and malformed inputs; no code execution | IN PROGRESS; bounded P03a subset under review |
 | P04 | P03 | Local file-backed message store, immutable EML, metadata, folders/flags/search, atomic updates and restore | NOT STARTED |
 | P05 | P02,P04 | Local inbox, drafts, compose, safe attachment save, sortable columns and AutoPreview; offline end-to-end | NOT STARTED |
 | P06 | P01, SEC review | Approved local system TLS/crypto/keyring adapters; known-answer tests, certificate failure fixtures, OAuth fake-server and no plaintext fallback | REVIEW; integrations not authorized or implemented |

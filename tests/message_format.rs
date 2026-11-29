@@ -135,3 +135,37 @@ fn enforces_resource_limits() {
     assert_eq!(max_message.len(), MAX_MESSAGE_BYTES);
     assert!(parse(&max_message).is_ok());
 }
+
+#[test]
+fn accepts_bounded_mime_comments_without_changing_raw_headers() {
+    let raw = b"Content-Type: (lead) TeXt (a;b)/(nested (x)) Plain (tail); charset=utf-8\r\nContent-Transfer-Encoding: (a\\)b) 7bit (identity)\r\n\r\nbody";
+    let parsed = parse(raw).expect("valid MIME comments");
+    assert_eq!(parsed.raw(), raw);
+    assert_eq!(parsed.body(), b"body");
+    assert_eq!(parsed.transfer_encoding(), TransferEncoding::SevenBit);
+    assert_eq!(
+        parsed.headers()[0].value(),
+        b" (lead) TeXt (a;b)/(nested (x)) Plain (tail); charset=utf-8"
+    );
+}
+
+#[test]
+fn rejects_malformed_comments_and_split_tokens() {
+    assert_eq!(
+        parse(b"Content-Type: text/plain (unclosed\n\nbody"),
+        Err(ParseError::InvalidMimeComment)
+    );
+    assert_eq!(
+        parse(b"Content-Type: te(x)xt/plain\n\nbody"),
+        Err(ParseError::UnsupportedContentType)
+    );
+    assert_eq!(
+        parse(b"Content-Transfer-Encoding: 7(x)bit\n\nbody"),
+        Err(ParseError::UnsupportedTransferEncoding)
+    );
+    let mut raw = b"Content-Transfer-Encoding: 7bit ".to_vec();
+    raw.extend(std::iter::repeat_n(b'(', 33));
+    raw.extend(std::iter::repeat_n(b')', 33));
+    raw.extend_from_slice(b"\n\nbody");
+    assert_eq!(parse(&raw), Err(ParseError::InvalidMimeComment));
+}
