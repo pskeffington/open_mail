@@ -1,7 +1,11 @@
 # Status
 
-Observed repository baseline 49de030ee166c3e9173b02a5d8030c77295fa22c: README and MIT license only. Initial CLI and native GTK4 demo source authored; Outlook 2000 reference and roadmap recorded. MIT license preserved.
+Baseline main 5561a006ae3370505f5905c34b327dcfd3ab727e: read-only inventory CLI, tests and optional GTK4 Rust demo. Cargo manifest declared an external gtk4 crate; lockfile absent. User requested in-house lightweight dependencies and cryptographic exception review.
 
-P01 READY / build pending. P02 source prototype REVIEW, runtime pending; all remaining passes NOT STARTED. No cargo, rustc or GTK4 development package available in authoring container. No build/test/CI/runtime performed. No real mail, account, transport or authentication. Demo only supports synthetic folder/message navigation, preview controls and reader windows. No actual sending, editing, archive/rules, calendar or persistence. No agent independently launched.
+Current pass: external Cargo dependency removed; active CLI only; former GUI source preserved and excluded via autobins=false. Added offline configuration, minimal lockfile and clean-cache build/graph-check script. Security and platform exception register, roadmap and instructions updated. No external libraries added. No code executed against live accounts.
 
-Next: Codex run P01 with Rust and GTK4 on Linux, lock dependencies, add CI, resolve compiler/lint failures and capture runtime before accepting P02. Do not claim provider support or product equivalence. GUI library choice, version, accessibility and all protocol dependencies remain to be qualified.
+P01 READY / execution pending. P02 NOT STARTED under new platform policy; prior UI prototype remains unverified. P06 security dependency review documented, integration pending explicit decision and independent tests. P03–P05 and P07–P12 NOT STARTED.
+
+Environment inspection: cargo and rustc unavailable; cc and pkg-config present. No Rust compilation, Clippy, lockfile generation, desktop runtime, crypto, network, CI or regression tests observed. Do not treat authored lockfile or script as passing execution. No agents independently launched.
+
+Next: run P01 on pre-provisioned Linux toolchain in isolated network; verify committed lockfile. Review system OpenSSL/CA/keyring and native GUI adapter policy. Blocked security/GUI integrations do not block offline parser and data design after P01.

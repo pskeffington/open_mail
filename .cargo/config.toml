@@ -1,0 +1,3 @@
+# The build must never resolve or fetch packages from the network.
+[net]
+offline = true
