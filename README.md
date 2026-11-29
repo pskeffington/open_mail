@@ -4,7 +4,7 @@ A lightweight standalone Rust mail client for Linux, based on the classic Outloo
 
 ## Current implementation
 
-The active Cargo build includes the read-only local EML inventory CLI and a bounded P03a header/plain-body parser library. The parser is not a full MIME decoder and is not wired into the CLI workflow; see [message format support](docs/MIME_SUPPORT.md) and [review evidence](evidence/P03a.md). No external Cargo dependencies. The earlier synthetic GTK Rust desktop prototype is retained at src/bin/desktop.rs as a reference, excluded from the active build. Native desktop implementation using repository-owned code and reviewed OS APIs is pending. No live transport, authentication, cryptography integration, full MIME parsing, persistence or sending.
+The default Cargo build contains the read-only local EML inventory CLI, its tests and a bounded P03a header/plain-body parser library. The parser is not a full MIME decoder and is not wired into the CLI workflow; see [message format support](docs/MIME_SUPPORT.md) and [P03a evidence](evidence/P03a.md). An optional `desktop` feature adds the native GTK4 synthetic inbox shell for review. No external Cargo dependencies. The earlier synthetic GTK Rust desktop prototype is retained at src/bin/desktop.rs as a reference, excluded from the active build. The new desktop target uses a repository-owned GTK4 C ABI shim and Rust adapter. Both parser and desktop source changes have completed code/security review; fresh offline regression testing and desktop runtime/accessibility qualification remain pending. See [P03a qualification (#5)](https://github.com/pskeffington/open_mail/issues/5), [P02 qualification (#6)](https://github.com/pskeffington/open_mail/issues/6) and [P02 evidence](evidence/P02.md). No live transport, authentication, cryptography integration, full MIME parsing, persistence or sending.
 
 ## Offline build
 
@@ -14,6 +14,12 @@ Use a preinstalled Rust compiler, Cargo, rustfmt, Clippy and Python 3.9+. Do not
 sh scripts/check-offline.sh
 cargo build --offline --locked --bin open_mail
 cargo run --offline --locked --bin open_mail -- inventory fixtures
+```
+
+To build the optional shell on a pre-provisioned Linux GTK4 development host:
+
+```sh
+cargo build --offline --locked --features desktop --bin open_mail_desktop
 ```
 
 P01's offline build and test gate is accepted after independent QA and code review. See [P01 execution evidence](evidence/P01-run.md), [QA review](evidence/P01-qa-review.md), [maintainer acceptance](evidence/P01-maintainer-acceptance.md) and [status](docs/STATUS.md). A successful CLI build is not a desktop application acceptance result.
