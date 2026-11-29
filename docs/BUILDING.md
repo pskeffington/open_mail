@@ -1,6 +1,6 @@
 # Build OPEN Mail on Linux
 
-OPEN Mail is a standalone Rust mail and groupware client using an original Outlook 2000-inspired desktop interaction model. P01's offline build foundation is accepted. The default target is still a read-only `.eml` inventory CLI; the optional GTK4 desktop target is a synthetic inbox shell with inert message previews. **This is not yet a usable mail client:** mailbox persistence, compose/drafts, credentials, mail transport, and sending are not implemented. P02 desktop interaction/accessibility and P03 parser acceptance remain in review. See [ROADMAP.md](../ROADMAP.md), [UI_OUTLOOK2000.md](UI_OUTLOOK2000.md), and [STATUS.md](STATUS.md) for current scope and acceptance status.
+OPEN Mail is a standalone Rust mail and groupware client using an original Outlook 2000-inspired desktop interaction model. P01's offline build foundation is accepted. The default target is still a read-only `.eml` inventory CLI; the optional GTK4 desktop target is a synthetic inbox shell with inert message previews. **This is not yet a usable mail client:** mailbox persistence, compose/drafts, credentials, mail transport, and sending are not implemented. P02 remains in REVIEW pending desktop interaction/accessibility evidence, and P03 remains IN PROGRESS pending maintainer acceptance. See [ROADMAP.md](../ROADMAP.md), [UI_OUTLOOK2000.md](UI_OUTLOOK2000.md), and [STATUS.md](STATUS.md) for current scope and acceptance status.
 
 ## Build requirements
 
@@ -10,8 +10,9 @@ Use a pre-provisioned Linux host with:
 - Rust formatting and lint tools (`rustfmt`, `cargo clippy`).
 - Python 3.9 or newer for the dependency-graph check in `scripts/check-offline.sh` (`Path.is_relative_to` requires Python 3.9+).
 - POSIX `sh`, `mktemp`, and the native linker/toolchain needed by Rust for the host target.
+- For the optional desktop target: GTK4 development headers, `pkg-config`, a C compiler, and a system archiver (`ar`, or the tool selected by `AR`).
 
-No registry or Git dependencies are declared. The default CLI does not link GTK. The optional `desktop` feature builds a separate GTK4 target through the approved system C ABI, a repository-owned C shim, and a Rust adapter. The old GTK Rust prototype at `src/bin/desktop.rs` remains excluded from Cargo targets. For the desktop build, GTK4 development headers, `pkg-config`, and a C compiler must already be installed. Do not install or fetch a toolchain or package as part of the offline build; pre-provisioning the host is separate.
+No registry or Git dependencies are declared. The default CLI does not link GTK. The optional `desktop` feature builds a separate GTK4 target through the approved system C ABI, a repository-owned C shim, and a Rust adapter. The old GTK Rust prototype at `src/bin/desktop.rs` remains excluded from Cargo targets. The listed GTK4 development headers, `pkg-config`, C compiler, and system archiver must already be installed for the desktop build. Do not install or fetch a toolchain or package as part of the offline build; pre-provisioning the host is separate.
 
 Confirm the local tools before starting:
 
