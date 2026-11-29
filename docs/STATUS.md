@@ -10,7 +10,7 @@ Observed host: Linux x86_64; `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.10
 
 P01 execution: `sh scripts/check-offline.sh` exited 0 twice, including under this command runner's restricted-network sandbox. Formatting, Clippy, locked all-target build, both inventory tests, repository-only Cargo graph and the synthetic fixture inventory passed. Socket probes for IPv4, IPv6 and packet sockets were denied by the runner with `EPERM`. The debug and release CLI builds succeeded. Release baseline: 479,952 bytes; linked to `libgcc_s`, `libc` and the ELF loader; one 297-byte fixture inventory measured 0.004241 seconds and 16,856 KiB child peak RSS on this host. Fixture SHA-256: `94383bc5d42ae55e4e326379694fd6633d332eccf70da6c1b4bed3e4750820b9`.
 
-P01 is **REVIEW**: implementation-side execution passed and independent QA recommends acceptance. Maintainer acceptance is pending. Do not advance to P02/P03 until acceptance is recorded. The current binary remains only the read-only inventory CLI; no desktop or release acceptance is implied. Details: `evidence/P01-run.md` and `evidence/P01-qa-review.md`.
+P01 is **ACCEPTED**: implementation-side execution, independent QA and code review passed, and the maintainer accepted the gate on 2026-11-29. P02 also has an explicit maintainer approval to evaluate and implement GTK4's system C ABI through a narrow repository-owned shim; the detailed ABI boundary is recorded in `docs/adr/0001-native-ui-gtk4-c-abi.md`. The current binary remains only the read-only inventory CLI; no desktop or release acceptance is implied. Details: `evidence/P01-run.md`, `evidence/P01-qa-review.md`, and `evidence/P01-maintainer-acceptance.md`.
 
 ## Initial scaffold status (baseline 5561a006ae3370505f5905c34b327dcfd3ab727e)
 

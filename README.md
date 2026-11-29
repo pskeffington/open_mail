@@ -16,7 +16,7 @@ cargo build --offline --locked --bin open_mail
 cargo run --offline --locked --bin open_mail -- inventory fixtures
 ```
 
-The P01 clean-cache helper, tests and synthetic fixture run pass under the network-restricted command runner. Independent QA recommends acceptance; maintainer acceptance remains pending. See [P01 execution evidence](evidence/P01-run.md), [QA review](evidence/P01-qa-review.md) and [status](docs/STATUS.md). A successful CLI build is not a desktop application acceptance result.
+P01's offline build and test gate is accepted after independent QA and code review. See [P01 execution evidence](evidence/P01-run.md), [QA review](evidence/P01-qa-review.md), [maintainer acceptance](evidence/P01-maintainer-acceptance.md) and [status](docs/STATUS.md). A successful CLI build is not a desktop application acceptance result.
 
 ## Engineering policy
 

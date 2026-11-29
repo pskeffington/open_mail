@@ -1,6 +1,6 @@
 # P01 — offline build foundation execution
 
-Status: **REVIEW**. Platform execution passed and independent QA recommends acceptance; maintainer acceptance is pending. Do not advance dependent passes until acceptance is recorded.
+Status: **ACCEPTED**. Platform execution passed, independent QA recommended acceptance, and the maintainer accepted P01 on 2026-11-29. See `evidence/P01-maintainer-acceptance.md` for the exact accepted merge revision; the original execution baseline below is retained for provenance.
 
 Date: 2026-11-29.
 
@@ -37,4 +37,4 @@ Additional namespace mechanisms were unavailable in this host: `unshare --net --
 
 P01 demonstrates only the repository-local read-only EML inventory CLI. No native desktop, parser, persistence, mail transport, authentication or package is accepted by this pass. No real mail, secrets or credentials were used.
 
-Independent QA reran the P01 helper and regression checks, found no blocking findings, and recommends acceptance; see `evidence/P01-qa-review.md`. Maintainer acceptance is still pending. After P01 is accepted, the next work is P02's documented platform ABI decision; no GTK or other native dependency is approved by this evidence.
+Independent QA reran the P01 helper and regression checks, found no blocking findings, and recommended acceptance; see `evidence/P01-qa-review.md`. Independent code review found and corrected one status inconsistency, with no remaining blocking findings; see `evidence/P01-code-review.md`. The maintainer accepted P01 on 2026-11-29; the record is `evidence/P01-maintainer-acceptance.md`. The user also approved GTK4's system C ABI candidate for P02 via a narrow repository-owned shim; see `docs/adr/0001-native-ui-gtk4-c-abi.md` for the bounded decision. This does not claim a running desktop or approve any additional native ABI.
