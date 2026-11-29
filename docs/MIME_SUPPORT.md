@@ -2,13 +2,13 @@
 
 The legacy `message_format::parse()` API validates the P03a
 header/plain-body subset and continues to accept only missing or `text/plain`
-Content-Type. The merged P03c implementation adds a separate `message_format::parse_mime()`
-API for bounded multipart structure and borrowed leaf body bytes. The P03d
-candidate adds typed Content-Disposition metadata; neither changes `parse()`
-or completes the P03 gate. Transfer
-decoders and body charset conversion remain separate stages. This is limited
-MIME support, not complete MIME/RFC 5322 support. See `src/message_format/`,
-`evidence/P03a.md`, and `evidence/P03b.md`.
+Content-Type. The separate `message_format::parse_mime()` API provides bounded
+multipart structure and borrowed leaf body bytes. Later stages add typed
+Content-Disposition metadata, bounded RFC 2231 filename decoding for display,
+and inert text preview. Transfer decoders and body charset conversion remain
+separate stages. This is limited MIME support, not complete MIME/RFC 5322
+support. P03 remains in progress; see `src/message_format/` and
+`evidence/P03f.md`.
 
 | Input | Current behavior |
 |---|---|
@@ -46,20 +46,28 @@ bidi formatting controls, but is not a complete UI sanitization path.
   owns only its bounded field-name and unfolded-value bytes.
 - `message_format::parse_mime(&[u8])` returns bounded multipart structure,
   borrowed leaf bodies and parsed headers/media types. It does not transfer-
-  decode bodies. The P03d candidate exposes typed Content-Disposition kind and
-  bounded raw parameters while retaining the original header. `filename*` is
-  not RFC 2231 decoded; parameter bytes are not safe filesystem paths. Unknown
-  disposition types must not trigger automatic rendering and should be handled
-  conservatively as attachments. Safe filename decoding/saving and display
-  remain unaccepted P03 work; P03 stays IN PROGRESS.
-- The P03e `build_text_preview()` candidate transfer-decodes before charset
+  decode bodies. Content-Disposition retains the original header, raw token,
+  and bounded raw parameters. `MimeDisposition::decoded_filename()` handles a
+  bounded RFC 2231 subset for display: UTF-8, US-ASCII, and ISO-8859-1; indexed
+  continuations must be contiguous and within 16 sections. When continuation
+  section zero has no charset declaration, non-ASCII decoded bytes are
+  rejected. Controls and bidi formatting characters are rejected. The result
+  is display text only and is not safe to use as a filesystem path. Unknown
+  disposition types are skipped by preview and should be handled
+  conservatively as attachments.
+- `build_text_preview()` transfer-decodes before charset
   conversion and supports strict UTF-8, US-ASCII, and ISO-8859-1. It selects
   supported inline `text/plain`; `multipart/alternative` uses the last
   supported plain-text alternative, falling back to earlier decodable text.
-  `multipart/mixed` selects its first eligible leaf. Every other multipart
-  subtype (including digest, related, signed, report, and unknown types),
-  attachments, HTML, and attached messages are skipped. It rejects malformed
-  line endings, controls,
+  `multipart/mixed` selects its first eligible leaf. `multipart/related`
+  selects only the declared `start` Content-ID or first child by default, and
+  requires the related `type` to match that root's parsed media type. Root IDs
+  use a strict dot-atom subset. An absent `start` uses the first child; a
+  present but malformed, missing, or ambiguous target, or a mismatched type,
+  fails closed. It does not interpret related resources or render HTML.
+  Every other multipart subtype (including digest, signed, report, and unknown
+  types), attachments, HTML, and attached messages are skipped. It rejects
+  malformed line endings, controls,
   bidi formatting controls, unsupported charsets, and unknown transfer
   encodings. This returns inert text only; it does not create a UI preview.
 - There is no storage format or native interface in this module. It uses only

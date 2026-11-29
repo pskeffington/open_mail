@@ -13,6 +13,8 @@ pub const MAX_MULTIPART_DEPTH: usize = 8;
 pub const MAX_MULTIPART_PARTS: usize = 64;
 pub const MAX_MULTIPART_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_MULTIPART_BODY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_DECODED_FILENAME_BYTES: usize = 4096;
+const MAX_FILENAME_SEGMENTS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MimeParameter {
@@ -67,6 +69,32 @@ pub enum MimeDispositionKind {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MimeFilenameError {
+    Malformed,
+    Ambiguous,
+    UnsupportedCharset,
+    InvalidData,
+    InvalidControl,
+    TooLarge,
+}
+
+impl std::fmt::Display for MimeFilenameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Malformed => "MIME filename parameter is malformed",
+            Self::Ambiguous => "MIME filename parameters are ambiguous",
+            Self::UnsupportedCharset => "MIME filename charset is unsupported",
+            Self::InvalidData => "MIME filename bytes are invalid for their charset",
+            Self::InvalidControl => "MIME filename contains prohibited controls",
+            Self::TooLarge => "MIME filename exceeds the display limit",
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for MimeFilenameError {}
+
 /// Parsed Content-Disposition. Parameter values remain raw bytes; in
 /// particular, RFC 2231 extended values such as `filename*` are not decoded
 /// and must never be used directly as filesystem paths.
@@ -93,6 +121,12 @@ impl MimeDisposition {
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(name))
             .map(|p| p.value.as_slice())
+    }
+
+    /// Decode a bounded RFC 2231 filename for display only. The returned
+    /// string is not sanitized for use as a filesystem path.
+    pub fn decoded_filename(&self) -> Result<Option<String>, MimeFilenameError> {
+        decode_filename(&self.parameters)
     }
 }
 
@@ -266,6 +300,14 @@ pub(crate) fn build_text_preview(part: &MimePart<'_>) -> Result<String, DecodeEr
 }
 
 fn decode_preview_candidate(part: &MimePart<'_>) -> Option<Result<String, DecodeError>> {
+    if part.is_multipart()
+        && matches!(
+            part.disposition.as_ref().map(MimeDisposition::kind),
+            Some(MimeDispositionKind::Attachment | MimeDispositionKind::Other)
+        )
+    {
+        return None;
+    }
     if part.media_type.is(b"text", b"plain") {
         if matches!(
             part.disposition.as_ref().map(MimeDisposition::kind),
@@ -291,7 +333,110 @@ fn decode_preview_candidate(part: &MimePart<'_>) -> Option<Result<String, Decode
     if part.media_type.subtype.eq_ignore_ascii_case(b"mixed") {
         return part.children.iter().find_map(decode_preview_candidate);
     }
+    if part.media_type.subtype.eq_ignore_ascii_case(b"related") {
+        let root = select_related_root(part)?;
+        return decode_preview_candidate(root);
+    }
     None
+}
+
+fn select_related_root<'a, 'b>(part: &'a MimePart<'b>) -> Option<&'a MimePart<'b>> {
+    let mut type_values = part
+        .media_type
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.name.eq_ignore_ascii_case(b"type"));
+    let related_type = type_values.next()?.value();
+    if type_values.next().is_some() {
+        return None;
+    }
+
+    let mut start_values = part
+        .media_type
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.name.eq_ignore_ascii_case(b"start"));
+    let root = if let Some(start) = start_values.next() {
+        let start_value = trim_ascii_whitespace(start.value());
+        if start_values.next().is_some() || !valid_content_id(start_value) {
+            return None;
+        }
+
+        let mut selected = None;
+        for child in &part.children {
+            let mut content_ids = child
+                .headers
+                .iter()
+                .filter(|header| header.name_eq_ascii("content-id"));
+            let Some(content_id) = content_ids.next() else {
+                continue;
+            };
+            if content_ids.next().is_some() {
+                continue;
+            }
+            let content_id = trim_ascii_whitespace(content_id.value());
+            if !valid_content_id(content_id) || content_id != start_value {
+                continue;
+            }
+            if selected.replace(child).is_some() {
+                return None;
+            }
+        }
+        selected?
+    } else {
+        part.children.first()?
+    };
+    related_type_matches(related_type, &root.media_type).then_some(root)
+}
+
+fn related_type_matches(value: &[u8], media_type: &MimeMediaType) -> bool {
+    let Some(slash) = value.iter().position(|byte| *byte == b'/') else {
+        return false;
+    };
+    !value[slash + 1..].contains(&b'/')
+        && media_type.type_.eq_ignore_ascii_case(&value[..slash])
+        && media_type.subtype.eq_ignore_ascii_case(&value[slash + 1..])
+}
+
+fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
+    while matches!(bytes.first(), Some(b' ' | b'\t')) {
+        bytes = &bytes[1..];
+    }
+    while matches!(bytes.last(), Some(b' ' | b'\t')) {
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    bytes
+}
+
+fn valid_content_id(value: &[u8]) -> bool {
+    if value.len() < 5 || value.first() != Some(&b'<') || value.last() != Some(&b'>') {
+        return false;
+    }
+    let id = &value[1..value.len() - 1];
+    let mut at_signs = id.iter().filter(|byte| **byte == b'@');
+    if at_signs.next().is_none()
+        || at_signs.next().is_some()
+        || id.first() == Some(&b'@')
+        || id.last() == Some(&b'@')
+    {
+        return false;
+    }
+    let at = id.iter().position(|byte| *byte == b'@').unwrap_or(id.len());
+    valid_dot_atom(&id[..at]) && valid_dot_atom(&id[at + 1..])
+}
+
+/// Accept a strict dot-atom subset for related-root matching. Quoted local
+/// parts, comments, domain literals, and obsolete syntax remain unselected.
+fn valid_dot_atom(value: &[u8]) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    value.split(|byte| *byte == b'.').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(byte))
+    })
 }
 
 fn decode_text_leaf(part: &MimePart<'_>) -> Result<String, DecodeError> {
@@ -604,6 +749,257 @@ fn parse_disposition(value: &[u8]) -> Result<MimeDisposition, ParseError> {
         token,
         parameters,
     })
+}
+
+fn decode_filename(parameters: &[MimeParameter]) -> Result<Option<String>, MimeFilenameError> {
+    let mut plain = None;
+    let mut single_extended = None;
+    let mut segments: [Option<(&[u8], bool)>; MAX_FILENAME_SEGMENTS] =
+        [None; MAX_FILENAME_SEGMENTS];
+    let mut saw_continuation = false;
+
+    for parameter in parameters {
+        let name = parameter.name.as_slice();
+        if name.eq_ignore_ascii_case(b"filename") {
+            plain = Some(parameter.value.as_slice());
+            continue;
+        }
+        if !name
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"filename*"))
+        {
+            continue;
+        }
+        let suffix = &name[9..];
+        if suffix.is_empty() {
+            if single_extended
+                .replace(parameter.value.as_slice())
+                .is_some()
+            {
+                return Err(MimeFilenameError::Ambiguous);
+            }
+            continue;
+        }
+
+        saw_continuation = true;
+        let (digits, encoded) = match suffix.last() {
+            Some(b'*') => (&suffix[..suffix.len() - 1], true),
+            _ => (suffix, false),
+        };
+        if digits.is_empty()
+            || !digits.iter().all(u8::is_ascii_digit)
+            || (digits.len() > 1 && digits[0] == b'0')
+        {
+            return Err(MimeFilenameError::Malformed);
+        }
+        let mut index = 0usize;
+        for digit in digits {
+            index = index
+                .checked_mul(10)
+                .and_then(|value| value.checked_add(usize::from(digit - b'0')))
+                .ok_or(MimeFilenameError::TooLarge)?;
+            if index >= MAX_FILENAME_SEGMENTS {
+                return Err(MimeFilenameError::TooLarge);
+            }
+        }
+        if segments[index]
+            .replace((parameter.value.as_slice(), encoded))
+            .is_some()
+        {
+            return Err(MimeFilenameError::Ambiguous);
+        }
+    }
+
+    if single_extended.is_some() && saw_continuation {
+        return Err(MimeFilenameError::Ambiguous);
+    }
+    if let Some(value) = single_extended {
+        return decode_rfc2231_extended(value).map(Some);
+    }
+    if saw_continuation {
+        let mut count = 0usize;
+        while count < segments.len() && segments[count].is_some() {
+            count += 1;
+        }
+        if count == 0 || segments[count..].iter().any(Option::is_some) {
+            return Err(MimeFilenameError::Malformed);
+        }
+        let first_encoded = segments[0].ok_or(MimeFilenameError::Malformed)?.1;
+        let mut bytes = Vec::new();
+        if first_encoded {
+            let (first_value, _) = segments[0].ok_or(MimeFilenameError::Malformed)?;
+            let charset = split_extended_prefix(first_value)?;
+            append_percent_encoded(
+                &mut bytes,
+                &first_value[extended_payload_start(first_value)?..],
+            )?;
+            for (value, encoded) in segments.iter().take(count).skip(1).flatten() {
+                if *encoded {
+                    append_percent_encoded(&mut bytes, value)?;
+                } else {
+                    append_unencoded_segment(&mut bytes, value)?;
+                }
+            }
+            return decode_filename_charset(charset, &bytes).map(Some);
+        }
+        for (value, encoded) in segments.iter().take(count).flatten() {
+            if *encoded {
+                append_percent_encoded(&mut bytes, value)?;
+            } else {
+                append_unencoded_segment(&mut bytes, value)?;
+            }
+        }
+        if !bytes.is_ascii() {
+            return Err(MimeFilenameError::InvalidData);
+        }
+        return decode_filename_charset(b"US-ASCII", &bytes).map(Some);
+    }
+
+    plain
+        .map(|value| decode_filename_charset(b"UTF-8", value))
+        .transpose()
+}
+
+fn extended_payload_start(value: &[u8]) -> Result<usize, MimeFilenameError> {
+    let first = value
+        .iter()
+        .position(|byte| *byte == b'\'')
+        .ok_or(MimeFilenameError::Malformed)?;
+    let second_rel = value[first + 1..]
+        .iter()
+        .position(|byte| *byte == b'\'')
+        .ok_or(MimeFilenameError::Malformed)?;
+    Ok(first + 1 + second_rel + 1)
+}
+
+fn split_extended_prefix(value: &[u8]) -> Result<&[u8], MimeFilenameError> {
+    let payload_start = extended_payload_start(value)?;
+    let charset_end = value
+        .iter()
+        .position(|byte| *byte == b'\'')
+        .ok_or(MimeFilenameError::Malformed)?;
+    let charset = &value[..charset_end];
+    if charset.is_empty() || !charset.is_ascii() {
+        return Err(MimeFilenameError::Malformed);
+    }
+    let language = &value[charset_end + 1..payload_start - 1];
+    if !language
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+    {
+        return Err(MimeFilenameError::Malformed);
+    }
+    Ok(charset)
+}
+
+fn decode_rfc2231_extended(value: &[u8]) -> Result<String, MimeFilenameError> {
+    let charset = split_extended_prefix(value)?;
+    let payload_start = extended_payload_start(value)?;
+    let mut bytes = Vec::new();
+    append_percent_encoded(&mut bytes, &value[payload_start..])?;
+    decode_filename_charset(charset, &bytes)
+}
+
+fn append_percent_encoded(output: &mut Vec<u8>, input: &[u8]) -> Result<(), MimeFilenameError> {
+    let mut cursor = 0usize;
+    while cursor < input.len() {
+        let byte = input[cursor];
+        if byte == b'%' {
+            let high = input.get(cursor + 1).copied().and_then(hex_value);
+            let low = input.get(cursor + 2).copied().and_then(hex_value);
+            let (Some(high), Some(low)) = (high, low) else {
+                return Err(MimeFilenameError::Malformed);
+            };
+            if output.len() >= MAX_DECODED_FILENAME_BYTES {
+                return Err(MimeFilenameError::TooLarge);
+            }
+            output.push((high << 4) | low);
+            cursor += 3;
+        } else {
+            if !is_mime_attr_char(byte) {
+                return Err(MimeFilenameError::Malformed);
+            }
+            if output.len() >= MAX_DECODED_FILENAME_BYTES {
+                return Err(MimeFilenameError::TooLarge);
+            }
+            output.push(byte);
+            cursor += 1;
+        }
+    }
+    Ok(())
+}
+
+fn append_unencoded_segment(output: &mut Vec<u8>, input: &[u8]) -> Result<(), MimeFilenameError> {
+    if !input
+        .iter()
+        .all(|byte| byte.is_ascii() && (0x20..=0x7e).contains(byte))
+    {
+        return Err(MimeFilenameError::Malformed);
+    }
+    let length = output
+        .len()
+        .checked_add(input.len())
+        .filter(|length| *length <= MAX_DECODED_FILENAME_BYTES)
+        .ok_or(MimeFilenameError::TooLarge)?;
+    output.reserve(length - output.len());
+    output.extend_from_slice(input);
+    Ok(())
+}
+
+fn is_mime_attr_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte)
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_filename_charset(charset: &[u8], bytes: &[u8]) -> Result<String, MimeFilenameError> {
+    if bytes.len() > MAX_DECODED_FILENAME_BYTES {
+        return Err(MimeFilenameError::TooLarge);
+    }
+    let text = if charset.eq_ignore_ascii_case(b"UTF-8") {
+        std::str::from_utf8(bytes)
+            .map_err(|_| MimeFilenameError::InvalidData)?
+            .to_owned()
+    } else if charset.eq_ignore_ascii_case(b"US-ASCII") {
+        if !bytes.is_ascii() {
+            return Err(MimeFilenameError::InvalidData);
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| MimeFilenameError::InvalidData)?
+    } else if charset.eq_ignore_ascii_case(b"ISO-8859-1") {
+        let capacity = bytes
+            .len()
+            .checked_add(bytes.iter().filter(|byte| **byte >= 0x80).count())
+            .filter(|length| *length <= MAX_DECODED_FILENAME_BYTES)
+            .ok_or(MimeFilenameError::TooLarge)?;
+        let mut text = String::with_capacity(capacity);
+        for byte in bytes {
+            text.push(char::from(*byte));
+        }
+        text
+    } else {
+        return Err(MimeFilenameError::UnsupportedCharset);
+    };
+    if text.chars().any(is_prohibited_filename_control) {
+        return Err(MimeFilenameError::InvalidControl);
+    }
+    Ok(text)
+}
+
+fn is_prohibited_filename_control(character: char) -> bool {
+    let value = character as u32;
+    (value < 0x20)
+        || (0x7f..=0x9f).contains(&value)
+        || matches!(
+            value,
+            0x061c | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff
+        )
 }
 
 fn validate_boundary(b: &[u8]) -> Result<(), ParseError> {

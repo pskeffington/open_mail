@@ -1,9 +1,9 @@
 use open_mail::message_format::{
     build_text_preview, decode_base64, decode_quoted_printable, decode_unstructured_header_value,
-    parse, parse_mime, DecodeError, LineEnding, MimeDispositionKind, MimeTransferEncoding,
-    ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES,
-    MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS,
-    MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
+    parse, parse_mime, DecodeError, LineEnding, MimeDispositionKind, MimeFilenameError,
+    MimeTransferEncoding, ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES,
+    MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_MULTIPART_DEPTH,
+    MAX_MULTIPART_PARTS, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -238,7 +238,106 @@ fn exposes_typed_content_disposition_and_preserves_raw_extended_parameters() {
         disposition.parameter(b"filename*"),
         Some(&b"UTF-8''%E2%82%AC.txt"[..])
     );
+    assert_eq!(disposition.decoded_filename(), Ok(Some("€.txt".to_owned())));
     assert_eq!(root.children()[0].body(), b"bytes");
+}
+
+#[test]
+fn decodes_bounded_rfc2231_filename_continuations_for_display() {
+    let root = parse_mime(b"Content-Disposition: attachment; filename*0*=UTF-8''caf%C3; filename*1*=%A9; filename*2=.txt\n\nbody").unwrap();
+    assert_eq!(
+        root.disposition().unwrap().decoded_filename(),
+        Ok(Some("café.txt".to_owned()))
+    );
+
+    let root = parse_mime(b"Content-Disposition: attachment; filename=legacy.txt; filename*=ISO-8859-1''caf%E9.txt\n\nbody").unwrap();
+    assert_eq!(
+        root.disposition().unwrap().decoded_filename(),
+        Ok(Some("café.txt".to_owned()))
+    );
+
+    let root =
+        parse_mime(b"Content-Disposition: attachment; filename*0=plain; filename*1=.txt\n\nbody")
+            .unwrap();
+    assert_eq!(
+        root.disposition().unwrap().decoded_filename(),
+        Ok(Some("plain.txt".to_owned()))
+    );
+
+    let root = parse_mime(
+        b"Content-Disposition: attachment; filename*0=\"plain \"; filename*1*=caf\n\nbody",
+    )
+    .unwrap();
+    assert_eq!(
+        root.disposition().unwrap().decoded_filename(),
+        Ok(Some("plain caf".to_owned()))
+    );
+
+    let root = parse_mime(
+        b"Content-Disposition: attachment; filename*0=plain; filename*1*=%C3%A9\n\nbody",
+    )
+    .unwrap();
+    assert_eq!(
+        root.disposition().unwrap().decoded_filename(),
+        Err(MimeFilenameError::InvalidData)
+    );
+}
+
+#[test]
+fn rejects_malformed_ambiguous_or_unsafe_rfc2231_filenames() {
+    for (value, expected) in [
+        (&b"UTF-8''bad%Q0"[..], MimeFilenameError::Malformed),
+        (&b"UTF-8''%E2%82"[..], MimeFilenameError::InvalidData),
+        (
+            &b"X-UNKNOWN''name"[..],
+            MimeFilenameError::UnsupportedCharset,
+        ),
+        (&b"UTF-8''%00name"[..], MimeFilenameError::InvalidControl),
+        (
+            &b"UTF-8''%E2%80%AEtxt"[..],
+            MimeFilenameError::InvalidControl,
+        ),
+    ] {
+        let mut raw = b"Content-Disposition: attachment; filename*=".to_vec();
+        raw.extend_from_slice(value);
+        raw.extend_from_slice(b"\n\nbody");
+        let part = parse_mime(&raw).unwrap();
+        assert_eq!(
+            part.disposition().unwrap().decoded_filename(),
+            Err(expected)
+        );
+    }
+
+    for raw in [
+        &b"Content-Disposition: attachment; filename*0*=UTF-8''part; filename*2*=gap\n\nbody"[..],
+        &b"Content-Disposition: attachment; filename*0*=UTF-8''part; filename*00*=duplicate\n\nbody"[..],
+        &b"Content-Disposition: attachment; filename*=UTF-8''one; filename*0*=UTF-8''two\n\nbody"[..],
+    ] {
+        let part = parse_mime(raw).unwrap();
+        assert!(matches!(
+            part.disposition().unwrap().decoded_filename(),
+            Err(MimeFilenameError::Malformed | MimeFilenameError::Ambiguous)
+        ));
+    }
+
+    let part = parse_mime(b"Content-Disposition: attachment; filename=raw%0Aname\n\nbody").unwrap();
+    assert_eq!(
+        part.disposition().unwrap().decoded_filename(),
+        Ok(Some("raw%0Aname".to_owned()))
+    );
+
+    let mut raw = b"Content-Disposition: attachment; filename*0*=UTF-8''".to_vec();
+    raw.extend(std::iter::repeat_n(b'a', 900));
+    for index in 1..5 {
+        raw.extend_from_slice(format!("\n\t; filename*{index}*=").as_bytes());
+        raw.extend(std::iter::repeat_n(b'a', 900));
+    }
+    raw.extend_from_slice(b"\n\nbody");
+    let part = parse_mime(&raw).unwrap();
+    assert_eq!(
+        part.disposition().unwrap().decoded_filename(),
+        Err(MimeFilenameError::TooLarge)
+    );
 }
 
 #[test]
@@ -314,13 +413,10 @@ fn selects_last_supported_alternative_and_skips_attachments_and_html() {
     let root = parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Disposition: attachment; filename=x.txt\nContent-Type: text/plain\n\nattached\n--b\nContent-Type: text/plain\n\ninline body\n\n--b--\n").unwrap();
     assert_eq!(build_text_preview(&root), Ok("inline body\n".to_string()));
 
-    for content_type in [
-        b"related".as_slice(),
-        b"digest",
-        b"signed",
-        b"report",
-        b"unknown",
-    ] {
+    let root = parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Disposition: form-data; name=message\nContent-Type: text/plain\n\nunknown disposition\n--b\nContent-Type: text/plain\n\ninline body\n--b--\n").unwrap();
+    assert_eq!(build_text_preview(&root), Ok("inline body".to_owned()));
+
+    for content_type in [b"digest".as_slice(), b"signed", b"report", b"unknown"] {
         let mut raw = b"Content-Type: multipart/".to_vec();
         raw.extend_from_slice(content_type);
         raw.extend_from_slice(
@@ -328,6 +424,37 @@ fn selects_last_supported_alternative_and_skips_attachments_and_html() {
         );
         let part = parse_mime(&raw).unwrap();
         assert_eq!(build_text_preview(&part), Err(DecodeError::NoPreviewText));
+    }
+
+    let related_default = parse_mime(b"Content-Type: multipart/related; boundary=b; type=\"text/html\"\n\n--b\nContent-Type: text/html\n\nroot html\n--b\nContent-Type: text/plain\n\nresource text\n--b--\n").unwrap();
+    assert_eq!(
+        build_text_preview(&related_default),
+        Err(DecodeError::NoPreviewText)
+    );
+
+    let related_start = parse_mime(b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=\"<root@example.test>\"\n\n--b\nContent-ID: <resource@example.test>\nContent-Type: text/plain\n\nresource text\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nselected root\n--b--\n").unwrap();
+    assert_eq!(
+        build_text_preview(&related_start),
+        Ok("selected root".to_owned())
+    );
+
+    let related_default = parse_mime(b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"\n\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nfirst root\n--b\nContent-ID: <resource@example.test>\nContent-Type: text/plain\n\nresource text\n--b--\n").unwrap();
+    assert_eq!(
+        build_text_preview(&related_default),
+        Ok("first root".to_owned())
+    );
+
+    for raw in [
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=\"<missing@example.test>\"\n\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nnot root\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=malformed\n\n--b\nContent-Type: text/plain\n\nnot root\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=\"<root@example.test>\"\n\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nfirst\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nsecond\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=\"<root@example.test>\"; START=\"<other@example.test>\"\n\n--b\nContent-ID: <root@example.test>\nContent-Type: text/plain\n\nambiguous\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/html\"\n\n--b\nContent-Type: text/plain\n\nwrong related type\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b\n\n--b\nContent-Type: text/plain\n\nmissing required type\n--b--\n"[..],
+        &b"Content-Type: multipart/related; boundary=b; type=\"text/plain\"; start=\"<a..b@example.test>\"\n\n--b\nContent-ID: <a..b@example.test>\nContent-Type: text/plain\n\nmalformed id\n--b--\n"[..],
+    ] {
+        let related = parse_mime(raw).unwrap();
+        assert_eq!(build_text_preview(&related), Err(DecodeError::NoPreviewText));
     }
 
     let html = parse_mime(b"Content-Type: text/html\n\n<b>not rendered</b>").unwrap();
