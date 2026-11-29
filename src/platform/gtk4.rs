@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn gtk_scrolled_window_new() -> Widget;
     fn gtk_scrolled_window_set_child(scrolled: Widget, child: Widget);
     fn gtk_list_box_new() -> Widget;
+    fn gtk_list_box_set_activate_on_single_click(list: Widget, single: c_int);
     fn gtk_list_box_append(list: Widget, child: Widget);
     fn gtk_list_box_row_get_index(row: Widget) -> c_int;
     fn gtk_list_box_get_row_at_index(list: Widget, index: c_int) -> Widget;
@@ -68,6 +69,11 @@ unsafe extern "C" {
     fn open_mail_application_on_activate(
         application: Application,
         callback: Option<ActivateFn>,
+        user_data: Widget,
+    );
+    fn open_mail_application_on_window_removed(
+        application: Application,
+        callback: Option<RowFn>,
         user_data: Widget,
     );
     fn open_mail_connect_signal(
@@ -125,6 +131,7 @@ pub fn run() -> Result<(), String> {
     }));
     unsafe {
         open_mail_application_on_activate(application, Some(activate), state.cast());
+        open_mail_application_on_window_removed(application, Some(window_removed), state.cast());
         let exit = g_application_run(application, 0, ptr::null_mut());
         g_object_unref(application);
         drop(Box::from_raw(state));
@@ -136,12 +143,28 @@ pub fn run() -> Result<(), String> {
 }
 
 unsafe extern "C" fn activate(application: Application, user_data: Widget) {
-    let state = &mut *(user_data.cast::<UiState>());
-    state.application = application;
-    if state.window.is_null() {
-        build_main_window(state);
+    let window = {
+        let state = &mut *(user_data.cast::<UiState>());
+        state.application = application;
+        if state.window.is_null() {
+            build_main_window(state);
+        }
+        state.window
+    };
+    gtk_window_present(window);
+}
+
+// GtkApplication removes a destroyed window while other application windows
+// may keep its process alive. Drop all borrowed main-window/widget handles
+// when this happens, rather than presenting a stale handle on reactivation.
+unsafe extern "C" fn window_removed(application: Application, window: Widget, user_data: Widget) {
+    let state = user_data.cast::<UiState>();
+    if (*state).window == window {
+        *state = UiState {
+            application,
+            ..UiState::default()
+        };
     }
-    gtk_window_present(state.window);
 }
 
 unsafe fn build_main_window(state: &mut UiState) {
@@ -324,6 +347,8 @@ unsafe fn make_message_list(state: &mut UiState) -> Widget {
     let scrolled = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scrolled, 1);
     state.message_list = gtk_list_box_new();
+    // Selection changes preview; only explicit row activation opens a reader.
+    gtk_list_box_set_activate_on_single_click(state.message_list, 0);
     for message in DEMO_MESSAGES.iter() {
         let row = make_message_row(message);
         gtk_list_box_append(state.message_list, row);
@@ -408,18 +433,27 @@ unsafe extern "C" fn change_preview(button: Widget, user_data: Widget) {
 }
 
 unsafe extern "C" fn open_reader(_button: Widget, user_data: Widget) {
-    let state = &mut *(user_data.cast::<UiState>());
-    show_reader(state);
+    let (application, index) = {
+        let state = &*(user_data.cast::<UiState>());
+        if state.window.is_null() {
+            return;
+        }
+        (state.application, state.selected_index)
+    };
+    show_reader(application, index);
 }
 
-unsafe extern "C" fn select_message(_list: Widget, row: Widget, user_data: Widget) {
+unsafe extern "C" fn select_message(list: Widget, row: Widget, user_data: Widget) {
     if row.is_null() {
         return;
     }
     let index = gtk_list_box_row_get_index(row);
     if (0..DEMO_MESSAGES.len() as c_int).contains(&index) {
         let state = &mut *(user_data.cast::<UiState>());
-        if DEMO_MESSAGES[index as usize].folder != folder_name(state.active_folder) {
+        if state.window.is_null()
+            || list != state.message_list
+            || DEMO_MESSAGES[index as usize].folder != folder_name(state.active_folder)
+        {
             return;
         }
         state.selected_index = index as usize;
@@ -427,7 +461,7 @@ unsafe extern "C" fn select_message(_list: Widget, row: Widget, user_data: Widge
     }
 }
 
-unsafe extern "C" fn select_folder(_list: Widget, row: Widget, user_data: Widget) {
+unsafe extern "C" fn select_folder(list: Widget, row: Widget, user_data: Widget) {
     if row.is_null() {
         return;
     }
@@ -439,6 +473,9 @@ unsafe extern "C" fn select_folder(_list: Widget, row: Widget, user_data: Widget
     let state_ptr = user_data.cast::<UiState>();
     let (message_list, first_message) = {
         let state = &mut *state_ptr;
+        if state.window.is_null() || list != state.folder_list {
+            return;
+        }
         state.active_folder = folder_index as usize;
         let first_message = DEMO_MESSAGES
             .iter()
@@ -468,9 +505,27 @@ fn folder_name(index: usize) -> &'static str {
     }
 }
 
-unsafe extern "C" fn activate_message(_list: Widget, _row: Widget, user_data: Widget) {
-    let state = &mut *(user_data.cast::<UiState>());
-    show_reader(state);
+unsafe extern "C" fn activate_message(list: Widget, row: Widget, user_data: Widget) {
+    if row.is_null() {
+        return;
+    }
+    let Ok(index) = usize::try_from(gtk_list_box_row_get_index(row)) else {
+        return;
+    };
+    let application = {
+        let state = &*(user_data.cast::<UiState>());
+        if state.window.is_null()
+            || list != state.message_list
+            || !DEMO_MESSAGES
+                .get(index)
+                .is_some_and(|message| message.folder == folder_name(state.active_folder))
+        {
+            return;
+        }
+        state.application
+    };
+    // Activation can identify a different row from the selected preview.
+    show_reader(application, index);
 }
 
 unsafe fn update_preview(state: &UiState) {
@@ -480,9 +535,11 @@ unsafe fn update_preview(state: &UiState) {
     gtk_label_set_text(state.preview_body, c_string(message.preview).as_ptr());
 }
 
-unsafe fn show_reader(state: &mut UiState) {
-    let message = &DEMO_MESSAGES[state.selected_index];
-    let window = gtk_application_window_new(state.application);
+unsafe fn show_reader(application: Application, index: usize) {
+    let Some(message) = DEMO_MESSAGES.get(index) else {
+        return;
+    };
+    let window = gtk_application_window_new(application);
     gtk_window_set_title(window, c_string("OPEN Mail — Reader").as_ptr());
     gtk_window_set_default_size(window, 640, 420);
     let content = gtk_box_new(ORIENTATION_VERTICAL, 10);

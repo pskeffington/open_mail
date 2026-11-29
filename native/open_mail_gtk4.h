@@ -11,6 +11,10 @@ GtkApplication *open_mail_application_new(const char *application_id);
 void open_mail_application_on_activate(GtkApplication *application,
                                        OpenMailActivateFn callback,
                                        void *user_data);
+/* GtkApplication::window-removed has the same three-pointer callback ABI. */
+void open_mail_application_on_window_removed(GtkApplication *application,
+                                             OpenMailRowFn callback,
+                                             void *user_data);
 void open_mail_connect_signal(void *object, const char *signal,
                               OpenMailSignalFn callback, void *user_data);
 void open_mail_connect_row_selected(GtkListBox *list, OpenMailRowFn callback,

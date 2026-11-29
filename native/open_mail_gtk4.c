@@ -11,6 +11,13 @@ void open_mail_application_on_activate(GtkApplication *application,
                           user_data, NULL, 0);
 }
 
+void open_mail_application_on_window_removed(GtkApplication *application,
+                                             OpenMailRowFn callback,
+                                             void *user_data) {
+    g_signal_connect_data(application, "window-removed", G_CALLBACK(callback),
+                          user_data, NULL, 0);
+}
+
 void open_mail_connect_signal(void *object, const char *signal,
                               OpenMailSignalFn callback, void *user_data) {
     g_signal_connect_data(object, signal, G_CALLBACK(callback), user_data, NULL, 0);
