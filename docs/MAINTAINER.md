@@ -37,12 +37,12 @@ Release only after P12; include exact git ref, compiler/linker, Cargo graph, nat
 
 Document versioned mail metadata and migration before changing storage. Back up original files/metadata, test migration on synthetic copies, validate counts and byte equality, and test rollback or export/reimport. Never rewrite raw originals silently. Keep rollback path and failure evidence. If any issue risks data loss, secret disclosure or insecure transport, disable affected functionality, preserve sanitized diagnostics, notify maintainer and require fresh security/QA review. Never copy credentials or real emails into issue reports.
 
-## Known open decisions
+## Decision register
 
-- D01: native UI system ABI approval, including accessibility and transitive library inventory.
+- D01: **RESOLVED for implementation** — GTK4 C ABI via repository-owned shim is approved for P02; package/ABI inventory is recorded in `docs/adr/0001-native-ui-gtk4-c-abi.md`. Desktop runtime, accessibility, keyboard and packaging qualification remain pending.
 - D02: OpenSSL/trust store/keyring and optional HTTPS approval per DEPENDENCIES.md; no auth until P06 acceptance.
 - D03: file store/schema and multi-process consistency design after P03.
-- D04: exact toolchain, offline runner and host-specific CI installation; P01 blocked until a suitable host executes it.
+- D04: record the exact toolchain and network-restricted runner as P01 evidence; P01 is accepted. A repository-hosted CI installation remains a separate operational follow-up and is not a gate prerequisite.
 - D05: resource targets after measured baseline; no invented performance promises.
 - D06: provider consent and feature scope after P08; no real account tests in public CI.
 

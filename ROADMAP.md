@@ -6,9 +6,9 @@ Application code uses Rust std and repository-local modules only. All proposed n
 
 | Pass | Prerequisites | Deliverable / acceptance | Status |
 |---|---|---|---|
-| P01 | Source baseline | Offline locked CLI/core build with empty Cargo cache, graph check, fmt/Clippy/tests and actual inventory run | REVIEW; execution passed, QA recommends acceptance, maintainer decision pending |
-| P02 | P01, platform decision | In-house native system-ABI adapter and original desktop layout; menus, shortcuts/folders, bottom/right/hidden preview, reader; actual Linux keyboard/runtime evidence | NOT STARTED; legacy prototype preserved |
-| P03 | P01 | In-house bounded RFC message/MIME parser; plain text, encoded headers, multipart, Unicode and malformed inputs; no code execution | NOT STARTED |
+| P01 | Source baseline | Offline locked CLI/core build with empty Cargo cache, graph check, fmt/Clippy/tests and actual inventory run | ACCEPTED; execution and independent QA/code review passed; maintainer accepted |
+| P02 | P01, platform decision | In-house native system-ABI adapter and original desktop layout; menus, shortcuts/folders, bottom/right/hidden preview, reader; actual Linux keyboard/runtime evidence | NOT STARTED; GTK4 C ABI decision accepted, implementation pending |
+| P03 | P01 | In-house bounded RFC message/MIME parser; plain text, encoded headers, multipart, Unicode and malformed inputs; no code execution | NOT STARTED; P03a is the next parser implementation |
 | P04 | P03 | Local file-backed message store, immutable EML, metadata, folders/flags/search, atomic updates and restore | NOT STARTED |
 | P05 | P02,P04 | Local inbox, drafts, compose, safe attachment save, sortable columns and AutoPreview; offline end-to-end | NOT STARTED |
 | P06 | P01, SEC review | Approved local system TLS/crypto/keyring adapters; known-answer tests, certificate failure fixtures, OAuth fake-server and no plaintext fallback | REVIEW; integrations not authorized or implemented |
@@ -19,7 +19,7 @@ Application code uses Rust std and repository-local modules only. All proposed n
 | P11 | P09 | Contacts, groups, calendar/tasks, in-house ICS/vCard parsing and optional approved service transport; timezone/conflict tests | NOT STARTED |
 | P12 | P09,P10 | Linux package, dependency/SBOM/security/accessibility review, recovery and measured resource/use-case comparisons | NOT STARTED |
 
-First execute P01 using sh scripts/check-offline.sh with preinstalled compiler and Python build-test utility, then repeat under network isolation. No external actions or downloads. Record baseline compiler, fixture hashes and exit results. P06 security review may proceed in parallel with P02/P03 where interfaces do not overlap. If platform exception is refused, stop that integration; do not replace cryptography or remove certificate verification. P06 gate must pass before authenticated networking.
+P01 was executed with a preinstalled toolchain, repeated under the command runner's restricted-network sandbox, independently reviewed and accepted; see `evidence/P01-run.md`, `evidence/P01-qa-review.md` and `evidence/P01-maintainer-acceptance.md`. No external actions or downloads were used. P02's GTK4 C ABI approval is recorded in `docs/adr/0001-native-ui-gtk4-c-abi.md`; UI implementation, runtime and accessibility acceptance remain pending. P06 security review may proceed in parallel where interfaces do not overlap. If a future platform/security exception is not approved, stop that integration; do not replace cryptography or remove certificate verification. P06 must pass before authenticated networking.
 
 Release R0: verified offline core and desktop. R1: qualified secure generic mail and local store. R2: provider adapters, rules/archive and groupware. Track resource measurements (release binary size, linked libs, peak/idle RSS, startup, representative mailbox indexing/search), baseline before setting thresholds. Separate compiled, executed, inspected and accepted states. Maintainer approves release.
 
@@ -33,4 +33,4 @@ Release R0: verified offline core and desktop. R1: qualified secure generic mail
 - [Agent roles and task dispatch](docs/AGENT_WORKFORCE.md)
 - [Pass evidence template](evidence/templates/PASS.md) and [review template](evidence/templates/REVIEW.md)
 
-These contracts refine, not replace, the P01–P12 sequence. P01 must run before any dependent implementation; P02 and P06 retain their explicit approval blockers. Keep gate register and STATUS synchronized with observed evidence. No schedule or staffing assignment has been invented.
+These contracts refine, not replace, the P01–P12 sequence. P01 is accepted. P02's ABI decision is accepted but runtime qualification remains; P06 retains its security-facility approval and independent-test gates. Keep gate register and STATUS synchronized with observed evidence. No schedule or staffing assignment has been invented.
