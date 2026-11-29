@@ -1,9 +1,9 @@
 use open_mail::message_format::{
-    decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, parse_mime,
-    DecodeError, LineEnding, MimeDispositionKind, MimeTransferEncoding, ParseError,
-    TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
-    MAX_MESSAGE_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS, MAX_PHYSICAL_HEADER_LINE_BYTES,
-    MAX_TRANSFER_INPUT_BYTES,
+    build_text_preview, decode_base64, decode_quoted_printable, decode_unstructured_header_value,
+    parse, parse_mime, DecodeError, LineEnding, MimeDispositionKind, MimeTransferEncoding,
+    ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES,
+    MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS,
+    MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -274,6 +274,129 @@ fn bounds_disposition_parameter_storage_by_existing_header_limit() {
     raw.extend(std::iter::repeat_n(b'x', MAX_PHYSICAL_HEADER_LINE_BYTES));
     raw.extend_from_slice(b"\"\n\nbody");
     assert_eq!(parse_mime(&raw), Err(ParseError::PhysicalHeaderLineTooLong));
+}
+
+#[test]
+fn previews_supported_plain_text_charsets_and_transfer_encodings() {
+    assert_eq!(
+        build_text_preview(
+            &parse_mime(b"Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\nhello \xc3\xa9\r\n").unwrap()
+        ),
+        Ok("hello é\n".to_string())
+    );
+    assert_eq!(
+        build_text_preview(
+            &parse_mime(b"Content-Type: text/plain; charset=us-ascii\n\nASCII\n").unwrap()
+        ),
+        Ok("ASCII\n".to_string())
+    );
+    assert_eq!(
+        build_text_preview(
+            &parse_mime(b"Content-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: 8bit\n\n\xe9").unwrap()
+        ),
+        Ok("é".to_string())
+    );
+    assert_eq!(build_text_preview(&parse_mime(b"Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\nY2Fmw6kK\n\n").unwrap()), Ok("café\n".to_string()));
+    assert_eq!(build_text_preview(&parse_mime(b"Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\ncaf=C3=A9\nsoft=\nbreak\n\n").unwrap()), Ok("café\nsoftbreak\n\n".to_string()));
+}
+
+#[test]
+fn selects_last_supported_alternative_and_skips_attachments_and_html() {
+    let root = parse_mime(b"Content-Type: multipart/alternative; boundary=b\n\n--b\nContent-Type: text/plain\n\nfirst\n--b\nContent-Type: text/html\n\n<script>ignored</script>\n--b\nContent-Type: text/plain; charset=utf-8\n\nlast\n--b--\n").unwrap();
+    assert_eq!(build_text_preview(&root), Ok("last".to_string()));
+
+    let fallback = parse_mime(b"Content-Type: multipart/alternative; boundary=b\n\n--b\nContent-Type: text/plain; charset=utf-8\n\nvalid fallback\n--b\nContent-Type: text/plain; charset=x-unsupported\n\nunsupported preferred\n--b--\n").unwrap();
+    assert_eq!(
+        build_text_preview(&fallback),
+        Ok("valid fallback".to_string())
+    );
+
+    let root = parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Disposition: attachment; filename=x.txt\nContent-Type: text/plain\n\nattached\n--b\nContent-Type: text/plain\n\ninline body\n\n--b--\n").unwrap();
+    assert_eq!(build_text_preview(&root), Ok("inline body\n".to_string()));
+
+    for content_type in [
+        b"related".as_slice(),
+        b"digest",
+        b"signed",
+        b"report",
+        b"unknown",
+    ] {
+        let mut raw = b"Content-Type: multipart/".to_vec();
+        raw.extend_from_slice(content_type);
+        raw.extend_from_slice(
+            b"; boundary=b\n\n--b\nContent-Type: text/plain\n\nnot selected\n--b--\n",
+        );
+        let part = parse_mime(&raw).unwrap();
+        assert_eq!(build_text_preview(&part), Err(DecodeError::NoPreviewText));
+    }
+
+    let html = parse_mime(b"Content-Type: text/html\n\n<b>not rendered</b>").unwrap();
+    assert_eq!(build_text_preview(&html), Err(DecodeError::NoPreviewText));
+}
+
+#[test]
+fn preview_fails_closed_on_bad_charset_controls_and_transfer_encoding() {
+    for (raw, expected) in [
+        (
+            &b"Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\n\xff"[..],
+            DecodeError::InvalidCharsetData,
+        ),
+        (
+            &b"Content-Type: text/plain; charset=us-ascii\nContent-Transfer-Encoding: 8bit\n\n\xff"
+                [..],
+            DecodeError::InvalidCharsetData,
+        ),
+        (
+            &b"Content-Type: text/plain; charset=x-unknown\n\nbody"[..],
+            DecodeError::UnsupportedCharset,
+        ),
+        (
+            &b"Content-Type: text/plain; charset=UTF-8*en\n\nbody"[..],
+            DecodeError::UnsupportedCharset,
+        ),
+        (
+            &b"Content-Type: text/plain; charset=LATIN1\n\nbody"[..],
+            DecodeError::UnsupportedCharset,
+        ),
+        (
+            &b"Content-Type: text/plain\nContent-Transfer-Encoding: 8bit\n\nline\0break"[..],
+            DecodeError::InvalidTextControl,
+        ),
+        (
+            &b"Content-Type: text/plain\n\nabc\rdef"[..],
+            DecodeError::InvalidTextLineEnding,
+        ),
+        (
+            &b"Content-Type: text/plain\nContent-Transfer-Encoding: x-unknown\n\nbody"[..],
+            DecodeError::UnsupportedTransferEncoding,
+        ),
+    ] {
+        assert_eq!(build_text_preview(&parse_mime(raw).unwrap()), Err(expected));
+    }
+}
+
+#[test]
+fn preview_enforces_declared_charset_and_decoded_output_limit() {
+    assert_eq!(
+        parse_mime(b"Content-Type: text/plain; charset=utf-8; CHARSET=us-ascii\n\nbody"),
+        Err(ParseError::InvalidContentType)
+    );
+    let mut over_limit = b"Content-Type: text/plain; charset=utf-8\n\n".to_vec();
+    over_limit.extend(std::iter::repeat_n(b'a', MAX_MESSAGE_BYTES));
+    assert_eq!(parse_mime(&over_limit), Err(ParseError::MessageTooLarge));
+    let mut ascii_latin1 =
+        b"Content-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: 8bit\n\n"
+            .to_vec();
+    ascii_latin1.extend(std::iter::repeat_n(b'a', 7 * 1024 * 1024));
+    let part = parse_mime(&ascii_latin1).expect("ASCII body remains below message cap");
+    assert_eq!(build_text_preview(&part).unwrap().len(), 7 * 1024 * 1024);
+
+    let mut latin1 =
+        b"Content-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: 8bit\n\n"
+            .to_vec();
+    latin1.extend(std::iter::repeat_n(0xe9, MAX_DECODED_BODY_BYTES / 2 + 1));
+    let part = parse_mime(&latin1).expect("message remains below input cap");
+    assert_eq!(build_text_preview(&part), Err(DecodeError::OutputTooLarge));
 }
 
 #[test]

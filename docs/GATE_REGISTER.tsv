@@ -1,7 +1,7 @@
 pass	workstream	owner	prerequisites	reviewer	status	exit_gate	evidence
 P01	Foundation	Platform	none	QA/Code review/Maintainer	ACCEPTED	Offline dependency graph and locked CLI build	evidence/P01-run.md
 P02	Native interface	Desktop	P01; platform ABI approval	UX/QA	REVIEW	Classic layout on actual Linux desktop	evidence/P02.md
-P03	Message format	Parser	P01	QA/Security	IN PROGRESS	Bounded RFC message and MIME processing	evidence/P03.md; evidence/P03c.md; evidence/P03d.md
+P03	Message format	Parser	P01	QA/Security	IN PROGRESS	Bounded RFC message and MIME processing	evidence/P03.md; evidence/P03c.md; evidence/P03d.md; evidence/P03e.md
 P04	Local persistence	Storage	P03	QA/Security	NOT STARTED	Immutable mail, folder state, search, recovery	evidence/P04.md
 P05	Offline productivity	Desktop	P02; P04	UX/QA	NOT STARTED	Local read/compose/draft/attachment workflow	evidence/P05.md
 P06	Security boundary	Security	P01; approved system ABI and exceptions	Independent security reviewer	REVIEW	Validated TLS, crypto, credential and OAuth boundary	evidence/P06.md

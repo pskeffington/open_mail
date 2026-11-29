@@ -3,7 +3,11 @@
 //! Body data is borrowed from the caller's original message. This module does
 //! not decode transfer encodings, render HTML, or interpret attachment data.
 
-use super::{parse_entity_headers, Header, ParseError, MAX_MESSAGE_BYTES};
+use super::parse_entity_headers;
+use super::{
+    decode_base64, decode_quoted_printable, DecodeError, Header, ParseError,
+    MAX_DECODED_BODY_BYTES, MAX_MESSAGE_BYTES,
+};
 
 pub const MAX_MULTIPART_DEPTH: usize = 8;
 pub const MAX_MULTIPART_PARTS: usize = 64;
@@ -47,6 +51,12 @@ impl MimeMediaType {
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(name))
             .map(|p| p.value.as_slice())
+    }
+}
+
+impl MimeMediaType {
+    fn is(&self, type_: &[u8], subtype: &[u8]) -> bool {
+        self.type_.eq_ignore_ascii_case(type_) && self.subtype.eq_ignore_ascii_case(subtype)
     }
 }
 
@@ -250,6 +260,188 @@ fn parse_entity<'a>(
     })
 }
 
+/// Select and decode an eligible plain-text leaf without rendering active content.
+pub(crate) fn build_text_preview(part: &MimePart<'_>) -> Result<String, DecodeError> {
+    decode_preview_candidate(part).ok_or(DecodeError::NoPreviewText)?
+}
+
+fn decode_preview_candidate(part: &MimePart<'_>) -> Option<Result<String, DecodeError>> {
+    if part.media_type.is(b"text", b"plain") {
+        if matches!(
+            part.disposition.as_ref().map(MimeDisposition::kind),
+            Some(MimeDispositionKind::Attachment | MimeDispositionKind::Other)
+        ) {
+            return None;
+        }
+        return Some(decode_text_leaf(part));
+    }
+    if !part.is_multipart() {
+        return None;
+    }
+    if part.media_type.subtype.eq_ignore_ascii_case(b"alternative") {
+        for child in part.children.iter().rev() {
+            if let Some(result) = decode_preview_candidate(child) {
+                if result.is_ok() {
+                    return Some(result);
+                }
+            }
+        }
+        return None;
+    }
+    if part.media_type.subtype.eq_ignore_ascii_case(b"mixed") {
+        return part.children.iter().find_map(decode_preview_candidate);
+    }
+    None
+}
+
+fn decode_text_leaf(part: &MimePart<'_>) -> Result<String, DecodeError> {
+    if part.body.len() > super::MAX_TRANSFER_INPUT_BYTES {
+        return Err(DecodeError::InputTooLarge);
+    }
+    let bytes = match part.transfer_encoding {
+        MimeTransferEncoding::SevenBit
+        | MimeTransferEncoding::EightBit
+        | MimeTransferEncoding::Binary => part.body.to_vec(),
+        MimeTransferEncoding::Base64 => decode_base64(part.body)?,
+        MimeTransferEncoding::QuotedPrintable => decode_quoted_printable_for_preview(part.body)?,
+        MimeTransferEncoding::Other => return Err(DecodeError::UnsupportedTransferEncoding),
+    };
+    if bytes.len() > MAX_DECODED_BODY_BYTES {
+        return Err(DecodeError::OutputTooLarge);
+    }
+    let charset = part.media_type.parameter(b"charset").unwrap_or(b"US-ASCII");
+    let text = decode_body_charset(charset, &bytes)?;
+    validate_preview_line_endings(&text)?;
+    validate_preview_text(&text)?;
+    Ok(normalize_preview_lines(&text))
+}
+
+fn decode_body_charset(charset: &[u8], bytes: &[u8]) -> Result<String, DecodeError> {
+    if charset.eq_ignore_ascii_case(b"UTF-8") {
+        if bytes.len() > MAX_DECODED_BODY_BYTES {
+            return Err(DecodeError::OutputTooLarge);
+        }
+        return std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| DecodeError::InvalidCharsetData);
+    }
+    if charset.eq_ignore_ascii_case(b"US-ASCII") {
+        if !bytes.is_ascii() {
+            return Err(DecodeError::InvalidCharsetData);
+        }
+        if bytes.len() > MAX_DECODED_BODY_BYTES {
+            return Err(DecodeError::OutputTooLarge);
+        }
+        return String::from_utf8(bytes.to_vec()).map_err(|_| DecodeError::InvalidCharsetData);
+    }
+    if charset.eq_ignore_ascii_case(b"ISO-8859-1") {
+        let expansion = bytes.iter().filter(|byte| **byte >= 0x80).count();
+        let output_len = bytes
+            .len()
+            .checked_add(expansion)
+            .ok_or(DecodeError::OutputTooLarge)?;
+        if output_len > MAX_DECODED_BODY_BYTES {
+            return Err(DecodeError::OutputTooLarge);
+        }
+        let mut text = String::with_capacity(output_len);
+        for byte in bytes {
+            text.push(char::from(*byte));
+        }
+        return Ok(text);
+    }
+    Err(DecodeError::UnsupportedCharset)
+}
+
+fn decode_quoted_printable_for_preview(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    if input.len() > super::MAX_TRANSFER_INPUT_BYTES {
+        return Err(DecodeError::InputTooLarge);
+    }
+    if !input.contains(&b'\n') {
+        return decode_quoted_printable(input);
+    }
+    let normalized_capacity = input
+        .len()
+        .checked_add(input.iter().filter(|byte| **byte == b'\n').count())
+        .filter(|length| *length <= super::MAX_TRANSFER_INPUT_BYTES)
+        .ok_or(DecodeError::InputTooLarge)?;
+    let mut normalized = Vec::with_capacity(normalized_capacity);
+    let mut i = 0;
+    while i < input.len() {
+        match input[i] {
+            b'\r' if input.get(i + 1) == Some(&b'\n') => {
+                normalized.extend_from_slice(b"\r\n");
+                i += 2;
+            }
+            b'\r' => return Err(DecodeError::InvalidQuotedPrintable),
+            b'\n' => {
+                normalized.extend_from_slice(b"\r\n");
+                i += 1;
+            }
+            byte => {
+                normalized.push(byte);
+                i += 1;
+            }
+        }
+    }
+    decode_quoted_printable(&normalized)
+}
+
+fn validate_preview_line_endings(text: &str) -> Result<(), DecodeError> {
+    let bytes = text.as_bytes();
+    let mut saw_crlf = false;
+    let mut saw_lf = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                if bytes.get(i + 1) != Some(&b'\n') {
+                    return Err(DecodeError::InvalidTextLineEnding);
+                }
+                saw_crlf = true;
+                i += 2;
+            }
+            b'\n' => {
+                saw_lf = true;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if saw_crlf && saw_lf {
+        return Err(DecodeError::InvalidTextLineEnding);
+    }
+    Ok(())
+}
+
+fn validate_preview_text(text: &str) -> Result<(), DecodeError> {
+    for ch in text.chars() {
+        let n = ch as u32;
+        if (n < 0x20 && !matches!(ch, '\t' | '\r' | '\n'))
+            || (0x7f..=0x9f).contains(&n)
+            || matches!(n, 0x061c | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff)
+        {
+            return Err(DecodeError::InvalidTextControl);
+        }
+    }
+    Ok(())
+}
+
+fn normalize_preview_lines(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            output.push('\n');
+        } else {
+            output.push(ch);
+        }
+    }
+    output
+}
+
 fn unique_header<'a>(headers: &'a [Header], name: &[u8]) -> Result<Option<&'a [u8]>, ParseError> {
     let mut found = None;
     for h in headers
@@ -329,6 +521,13 @@ fn parse_media_type(value: &[u8]) -> Result<MimeMediaType, ParseError> {
                 .any(|x: &MimeParameter| x.name.eq_ignore_ascii_case(b"boundary"))
         {
             return Err(ParseError::DuplicateMultipartBoundary);
+        }
+        if name.eq_ignore_ascii_case(b"charset")
+            && parameters
+                .iter()
+                .any(|x: &MimeParameter| x.name.eq_ignore_ascii_case(b"charset"))
+        {
+            return Err(ParseError::InvalidContentType);
         }
         parameters.push(MimeParameter {
             name,

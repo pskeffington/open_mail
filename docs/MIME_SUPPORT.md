@@ -19,7 +19,7 @@ MIME support, not complete MIME/RFC 5322 support. See `src/message_format/`,
 | Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bounded comments and CFWS around the token; bytes are not transformed |
 | `7bit` body | Bytes above `0x7f` are rejected |
 | Encoded words | Bounded unstructured-header decoder: B/Q with UTF-8, US-ASCII, ISO-8859-1; structured fields must be parsed before display decoding |
-| Body charsets, multipart, HTML | Unsupported by legacy `parse()`; non-plain media returns an explicit error. Merged `parse_mime()` parses bounded multipart structure; P03d adds candidate disposition metadata. Neither decodes body charsets or renders HTML |
+| Body charsets, multipart, HTML | Unsupported by legacy `parse()`; non-plain media returns an explicit error. Merged `parse_mime()` parses bounded multipart structure; P03d adds disposition metadata and P03e adds candidate strict text decoding/preview. HTML and related resources remain inert |
 | Base64 and quoted-printable | Merged standalone bounded P03b byte decoders; MIME base64 ignores non-alphabet bytes; quoted-printable validates line breaks/escapes and removes literal transport padding; top-level parser still rejects these transfer declarations; see `evidence/P03b.md` |
 
 Limits: 8 MiB total input, 64 KiB header block including the separator, 998
@@ -52,6 +52,16 @@ bidi formatting controls, but is not a complete UI sanitization path.
   disposition types must not trigger automatic rendering and should be handled
   conservatively as attachments. Safe filename decoding/saving and display
   remain unaccepted P03 work; P03 stays IN PROGRESS.
+- The P03e `build_text_preview()` candidate transfer-decodes before charset
+  conversion and supports strict UTF-8, US-ASCII, and ISO-8859-1. It selects
+  supported inline `text/plain`; `multipart/alternative` uses the last
+  supported plain-text alternative, falling back to earlier decodable text.
+  `multipart/mixed` selects its first eligible leaf. Every other multipart
+  subtype (including digest, related, signed, report, and unknown types),
+  attachments, HTML, and attached messages are skipped. It rejects malformed
+  line endings, controls,
+  bidi formatting controls, unsupported charsets, and unknown transfer
+  encodings. This returns inert text only; it does not create a UI preview.
 - There is no storage format or native interface in this module. It uses only
   Rust standard-library types and does not access the filesystem or network.
 - Run `cargo test --offline --locked --test message_format` for the parser
