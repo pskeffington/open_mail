@@ -330,6 +330,17 @@ fn joins_adjacent_encoded_words_and_preserves_plain_ascii() {
         decode_unstructured_header_value(b"=?X-UNKNOWN?Q?value?=suffix"),
         Ok("=?X-UNKNOWN?Q?value?=suffix".to_owned())
     );
+    for invalid_language in [
+        &b"=?UTF-8*bad!tag?Q?hello?="[..],
+        &b"=?UTF-8*?Q?hello?="[..],
+        &b"=?UTF-8*en*us?Q?hello?="[..],
+        &b"=?UTF-8*en--US?Q?hello?="[..],
+    ] {
+        assert_eq!(
+            decode_unstructured_header_value(invalid_language),
+            Ok(String::from_utf8_lossy(invalid_language).into_owned())
+        );
+    }
 }
 
 #[test]

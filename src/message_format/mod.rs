@@ -280,7 +280,7 @@ fn decode_encoded_word(input: &[u8], start: usize) -> Result<(usize, Vec<u8>), D
     let charset = &candidate[2..charset_end];
     let encoding = &candidate[encoding_start..encoding_end];
     let encoded_text = &candidate[text_start..text_end];
-    if !charset.iter().copied().all(is_encoded_word_token_byte)
+    if !valid_encoded_word_charset(charset)
         || !encoding.iter().copied().all(is_encoded_word_token_byte)
         || !encoded_text
             .iter()
@@ -381,6 +381,32 @@ fn is_encoded_word_token_byte(byte: u8) -> bool {
                 | b'.'
                 | b'='
         )
+}
+
+fn valid_encoded_word_charset(charset: &[u8]) -> bool {
+    let mut components = charset.split(|byte| *byte == b'*');
+    let Some(name) = components.next() else {
+        return false;
+    };
+    if name.is_empty() || !name.iter().copied().all(is_encoded_word_token_byte) {
+        return false;
+    }
+    let Some(language) = components.next() else {
+        return true;
+    };
+    if components.next().is_some() || language.is_empty() {
+        return false;
+    }
+    let mut subtags = language.split(|byte| *byte == b'-');
+    let Some(primary) = subtags.next() else {
+        return false;
+    };
+    if !(1..=8).contains(&primary.len()) || !primary.iter().all(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    subtags.all(|subtag| {
+        (1..=8).contains(&subtag.len()) && subtag.iter().all(u8::is_ascii_alphanumeric)
+    })
 }
 
 fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
