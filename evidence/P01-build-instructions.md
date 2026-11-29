@@ -1,6 +1,6 @@
 # P01 build-instructions evidence
 
-Status: documentation update PASS; P01 execution gate remains READY / PENDING.
+Status at the time of this documentation update: documentation PASS; P01 execution was PENDING. Subsequent execution and independent QA evidence supersede this point-in-time gate status; see `evidence/P01-run.md` and `evidence/P01-qa-review.md`.
 
 Task: document the reproducible Linux build for OPEN Mail and clearly distinguish the available CLI from the planned desktop application.
 
