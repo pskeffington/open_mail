@@ -105,6 +105,19 @@ pub enum ParseError {
     InvalidMimeComment,
     UnsupportedTransferEncoding,
     InvalidSevenBitBody,
+    InvalidContentDisposition,
+    InvalidContentType,
+    MissingMultipartBoundary,
+    DuplicateMultipartBoundary,
+    InvalidMultipartBoundary,
+    InvalidMultipartDelimiter,
+    MissingClosingDelimiter,
+    UnexpectedAncestorDelimiter,
+    MultipartNestingTooDeep,
+    TooManyMultipartParts,
+    MultipartHeadersTooLarge,
+    MultipartBodyTooLarge,
+    UnsupportedMultipartTransferEncoding,
 }
 
 /// Errors from bounded content-transfer decoding.
@@ -145,6 +158,12 @@ impl fmt::Display for DecodeError {
 }
 
 impl std::error::Error for DecodeError {}
+
+mod multipart;
+pub use multipart::{
+    parse_mime, MimeMediaType, MimeParameter, MimePart, MimeTransferEncoding,
+    MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
+};
 
 /// Decode RFC 2047 encoded-words in an unstructured header field value.
 ///
@@ -680,6 +699,35 @@ impl fmt::Display for ParseError {
                 "message uses an unsupported content transfer encoding"
             }
             Self::InvalidSevenBitBody => "7bit body contains a byte above 0x7f",
+            Self::InvalidContentDisposition => "MIME Content-Disposition field is malformed",
+            Self::InvalidContentType => "MIME Content-Type field is malformed",
+            Self::MissingMultipartBoundary => "multipart Content-Type has no boundary parameter",
+            Self::DuplicateMultipartBoundary => {
+                "multipart Content-Type has multiple boundary parameters"
+            }
+            Self::InvalidMultipartBoundary => {
+                "multipart boundary violates the configured syntax or length limits"
+            }
+            Self::InvalidMultipartDelimiter => {
+                "multipart body has a malformed boundary delimiter line"
+            }
+            Self::MissingClosingDelimiter => "multipart body has no closing boundary delimiter",
+            Self::UnexpectedAncestorDelimiter => {
+                "nested multipart ended at an enclosing boundary before its own close"
+            }
+            Self::MultipartNestingTooDeep => "multipart nesting exceeds the configured depth limit",
+            Self::TooManyMultipartParts => {
+                "multipart entity exceeds the configured part-count limit"
+            }
+            Self::MultipartHeadersTooLarge => {
+                "aggregate MIME part headers exceed the configured byte limit"
+            }
+            Self::MultipartBodyTooLarge => {
+                "aggregate MIME leaf bodies exceed the configured byte limit"
+            }
+            Self::UnsupportedMultipartTransferEncoding => {
+                "multipart entity uses an unsupported transfer encoding"
+            }
         };
         formatter.write_str(message)
     }
@@ -694,6 +742,25 @@ impl std::error::Error for ParseError {}
 /// Field folding removes the physical line break and keeps continuation
 /// whitespace. The blank separator is included in the header-block limit.
 pub fn parse(raw: &[u8]) -> Result<ParsedMessage<'_>, ParseError> {
+    if raw.len() > MAX_MESSAGE_BYTES {
+        return Err(ParseError::MessageTooLarge);
+    }
+
+    let (headers, body_start, ending) = parse_entity_headers(raw)?;
+    let transfer_encoding = validate_content_headers(&headers, &raw[body_start..])?;
+
+    Ok(ParsedMessage {
+        raw,
+        headers,
+        body: &raw[body_start..],
+        line_ending: ending,
+        transfer_encoding,
+    })
+}
+
+pub(crate) fn parse_entity_headers(
+    raw: &[u8],
+) -> Result<(Vec<Header>, usize, LineEnding), ParseError> {
     if raw.len() > MAX_MESSAGE_BYTES {
         return Err(ParseError::MessageTooLarge);
     }
@@ -785,15 +852,7 @@ pub fn parse(raw: &[u8]) -> Result<ParsedMessage<'_>, ParseError> {
     }
 
     let ending = line_ending.ok_or(ParseError::MissingHeaderBodySeparator)?;
-    let transfer_encoding = validate_content_headers(&headers, &raw[body_start..])?;
-
-    Ok(ParsedMessage {
-        raw,
-        headers,
-        body: &raw[body_start..],
-        line_ending: ending,
-        transfer_encoding,
-    })
+    Ok((headers, body_start, ending))
 }
 
 fn validate_header_value(value: &[u8]) -> Result<(), ParseError> {

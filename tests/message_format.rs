@@ -1,7 +1,9 @@
 use open_mail::message_format::{
-    decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, DecodeError,
-    LineEnding, ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES,
-    MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
+    decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, parse_mime,
+    DecodeError, LineEnding, MimeTransferEncoding, ParseError, TransferEncoding,
+    MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES,
+    MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS, MAX_PHYSICAL_HEADER_LINE_BYTES,
+    MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -197,6 +199,127 @@ fn decodes_synthetic_quoted_printable_fixture_to_exact_bytes() {
         decode_quoted_printable(body).expect("strict quoted-printable body"),
         b"Hello caf\xc3\xa9\nsoftbreak"
     );
+}
+
+#[test]
+fn parses_multipart_without_copying_or_decoding_leaf_bodies() {
+    let raw = b"Content-Type: multipart/mixed; boundary=\"mix boundary\"\r\n\r\npre\r\n--mix boundary\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nSGk=\r\n--mix boundary\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: x-custom\r\n\r\n\0\xff\r\n--mix boundary--\r\nepi";
+    let root = parse_mime(raw).expect("bounded multipart entity");
+    assert!(root.is_multipart());
+    assert_eq!(root.children().len(), 2);
+    assert_eq!(root.children()[0].body(), b"SGk=");
+    assert_eq!(
+        root.children()[0].transfer_encoding(),
+        MimeTransferEncoding::Base64
+    );
+    assert_eq!(root.children()[1].body(), b"\0\xff");
+    assert_eq!(
+        root.children()[1].transfer_encoding(),
+        MimeTransferEncoding::Other
+    );
+    let start = raw.as_ptr() as usize;
+    let body = root.children()[1].body().as_ptr() as usize;
+    assert!((start..start + raw.len()).contains(&body));
+}
+
+#[test]
+fn parses_nested_multipart_and_lf_delimiters() {
+    let raw = b"Content-Type: multipart/mixed; boundary=o\n\n--o\nContent-Type: multipart/alternative; boundary=i\n\n--i\n\nplain\n--i--\n--o--\n";
+    let root = parse_mime(raw).expect("nested LF-only entities");
+    assert_eq!(root.children().len(), 1);
+    assert_eq!(root.children()[0].children().len(), 1);
+    assert_eq!(root.children()[0].children()[0].body(), b"plain");
+}
+
+#[test]
+fn parses_empty_parts_and_rejects_bare_cr_boundary_terminators() {
+    let root = parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\n\n\n--b--\n")
+        .expect("empty entity has a header/body separator");
+    assert_eq!(root.children().len(), 1);
+    assert!(root.children()[0].body().is_empty());
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\n\nbody\n--b--\r"),
+        Err(ParseError::MissingClosingDelimiter)
+    );
+}
+
+#[test]
+fn rejects_closing_boundary_before_any_opening_boundary() {
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b--\n"),
+        Err(ParseError::InvalidMultipartDelimiter)
+    );
+}
+
+#[test]
+fn rejects_missing_close_and_keeps_boundary_prefixes_as_body_data() {
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\n\nbody\n--bX\n"),
+        Err(ParseError::MissingClosingDelimiter)
+    );
+    let root =
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b\n\n--b\n\nbody\n--bX\n--b--\n")
+            .expect("prefix lookalike is part of body");
+    assert_eq!(root.children()[0].body(), b"body\n--bX");
+}
+
+#[test]
+fn rejects_invalid_multipart_parameters_and_transfer_encoding() {
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=\"bad@\"\n\n--bad@--\n"),
+        Err(ParseError::InvalidMultipartBoundary)
+    );
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b; BOUNDARY=c\n\n--b--\n"),
+        Err(ParseError::DuplicateMultipartBoundary)
+    );
+    assert_eq!(
+        parse_mime(b"Content-Type: multipart/mixed; boundary=b\nContent-Transfer-Encoding: base64\n\n--b--\n"),
+        Err(ParseError::UnsupportedMultipartTransferEncoding)
+    );
+}
+
+#[test]
+fn enforces_multipart_part_count_and_depth_limits() {
+    let mut many = b"Content-Type: multipart/mixed; boundary=b\n\n".to_vec();
+    for _ in 0..MAX_MULTIPART_PARTS {
+        many.extend_from_slice(b"--b\n\nleaf\n");
+    }
+    many.extend_from_slice(b"--b--\n");
+    assert_eq!(parse_mime(&many), Err(ParseError::TooManyMultipartParts));
+
+    let mut nested = Vec::new();
+    for depth in 0..=MAX_MULTIPART_DEPTH {
+        nested.extend_from_slice(
+            format!("Content-Type: multipart/mixed; boundary=b{depth}\n\n--b{depth}\n").as_bytes(),
+        );
+    }
+    nested.extend_from_slice(b"\nleaf\n");
+    for depth in (0..=MAX_MULTIPART_DEPTH).rev() {
+        nested.extend_from_slice(format!("--b{depth}--\n").as_bytes());
+    }
+    assert_eq!(
+        parse_mime(&nested),
+        Err(ParseError::MultipartNestingTooDeep)
+    );
+}
+
+#[test]
+fn enforces_aggregate_multipart_header_limit_before_parsing_all_parts() {
+    let mut raw = b"Content-Type: multipart/mixed; boundary=b\n\n".to_vec();
+    let mut field = Vec::new();
+    for _ in 0..38 {
+        field.extend_from_slice(b"X:");
+        field.extend(std::iter::repeat_n(b'a', 900));
+        field.push(b'\n');
+    }
+    field.extend_from_slice(b"\nbody\n");
+    for _ in 0..2 {
+        raw.extend_from_slice(b"--b\n");
+        raw.extend_from_slice(&field);
+    }
+    raw.extend_from_slice(b"--b--\n");
+    assert_eq!(parse_mime(&raw), Err(ParseError::MultipartHeadersTooLarge));
 }
 
 #[test]
