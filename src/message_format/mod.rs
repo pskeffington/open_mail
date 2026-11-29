@@ -552,28 +552,6 @@ pub fn decode_quoted_printable(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
                     line_len = 0;
                     continue;
                 }
-                if next == b' ' || next == b'\t' {
-                    let mut lookahead = offset + 1;
-                    while input
-                        .get(lookahead)
-                        .is_some_and(|byte| matches!(*byte, b' ' | b'\t'))
-                    {
-                        lookahead += 1;
-                    }
-                    if input
-                        .get(lookahead..)
-                        .is_some_and(|tail| tail.starts_with(b"\r\n"))
-                    {
-                        if line_len > 75 {
-                            return Err(DecodeError::InvalidQuotedPrintable);
-                        }
-                        flush_pending_whitespace(&mut output, &mut pending_whitespace)?;
-                        offset = lookahead + 2;
-                        line_len = 0;
-                        continue;
-                    }
-                    return Err(DecodeError::InvalidQuotedPrintable);
-                }
                 let Some(&third) = input.get(offset + 2) else {
                     return Err(DecodeError::InvalidQuotedPrintable);
                 };
