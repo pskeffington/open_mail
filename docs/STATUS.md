@@ -41,3 +41,7 @@ P03b encoded-word continuation is on `codex/p03b-encoded-words`, stacked on tran
 ## P03c multipart parser candidate (2026-11-29)
 
 A bounded `parse_mime()` candidate is recorded in `evidence/P03c.md`. It parses nested multipart structure and preserves borrowed leaf bytes, with explicit limits and malformed delimiter handling. Focused and full offline checks pass, and independent code review passes after a zero-part multipart regression fix. The legacy `parse()` remains text/plain-only. Content-Disposition validation is present, but typed disposition/attachment metadata, charset conversion, inert preview integration and overall P03 acceptance remain pending. P03 stays **IN PROGRESS**; P04 remains gated on P03 acceptance. P02 runtime/accessibility qualification is also still pending.
+
+## P03d Content-Disposition metadata candidate (2026-11-29)
+
+A typed disposition metadata follow-on is in progress on `codex/p03d-disposition`; see `evidence/P03d.md`. The API classifies attachment/inline/unknown tokens and preserves bounded raw parameter values, including uninterpreted `filename*`. Filename decoding/safe save, charset conversion, inert preview, independent review and full P03 acceptance remain pending. P04 is still gated on accepted P03.

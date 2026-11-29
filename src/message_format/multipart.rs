@@ -51,6 +51,42 @@ impl MimeMediaType {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MimeDispositionKind {
+    Attachment,
+    Inline,
+    Other,
+}
+
+/// Parsed Content-Disposition. Parameter values remain raw bytes; in
+/// particular, RFC 2231 extended values such as `filename*` are not decoded
+/// and must never be used directly as filesystem paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MimeDisposition {
+    kind: MimeDispositionKind,
+    token: Vec<u8>,
+    parameters: Vec<MimeParameter>,
+}
+
+impl MimeDisposition {
+    pub fn kind(&self) -> MimeDispositionKind {
+        self.kind
+    }
+    /// Original case-preserving disposition token, such as `attachment`.
+    pub fn token(&self) -> &[u8] {
+        &self.token
+    }
+    pub fn parameters(&self) -> &[MimeParameter] {
+        &self.parameters
+    }
+    pub fn parameter(&self, name: &[u8]) -> Option<&[u8]> {
+        self.parameters
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .map(|p| p.value.as_slice())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MimeTransferEncoding {
     SevenBit,
     EightBit,
@@ -65,6 +101,7 @@ pub struct MimePart<'a> {
     headers: Vec<Header>,
     media_type: MimeMediaType,
     transfer_encoding: MimeTransferEncoding,
+    disposition: Option<MimeDisposition>,
     body: &'a [u8],
     children: Vec<MimePart<'a>>,
 }
@@ -78,6 +115,9 @@ impl<'a> MimePart<'a> {
     }
     pub fn transfer_encoding(&self) -> MimeTransferEncoding {
         self.transfer_encoding
+    }
+    pub fn disposition(&self) -> Option<&MimeDisposition> {
+        self.disposition.as_ref()
     }
     pub fn body(&self) -> &'a [u8] {
         self.body
@@ -156,10 +196,9 @@ fn parse_entity<'a>(
         .map(parse_transfer_encoding)
         .transpose()?
         .unwrap_or(MimeTransferEncoding::SevenBit);
-    let disposition = unique_header(&headers, b"content-disposition")?;
-    if let Some(value) = disposition {
-        validate_disposition(value)?;
-    }
+    let disposition = unique_header(&headers, b"content-disposition")?
+        .map(parse_disposition)
+        .transpose()?;
 
     let is_multipart = media_type.type_.eq_ignore_ascii_case(b"multipart");
     if is_multipart
@@ -205,6 +244,7 @@ fn parse_entity<'a>(
         headers,
         media_type,
         transfer_encoding: cte,
+        disposition,
         body: leaf_body,
         children,
     })
@@ -302,38 +342,69 @@ fn parse_media_type(value: &[u8]) -> Result<MimeMediaType, ParseError> {
     })
 }
 
-fn validate_disposition(value: &[u8]) -> Result<(), ParseError> {
+fn parse_disposition(value: &[u8]) -> Result<MimeDisposition, ParseError> {
     let mut p = Parser {
         input: value,
         pos: 0,
     };
     p.cfws()
         .map_err(|_| ParseError::InvalidContentDisposition)?;
-    p.token().ok_or(ParseError::InvalidContentDisposition)?;
+    let token = p
+        .token()
+        .ok_or(ParseError::InvalidContentDisposition)?
+        .to_vec();
+    let kind = if token.eq_ignore_ascii_case(b"attachment") {
+        MimeDispositionKind::Attachment
+    } else if token.eq_ignore_ascii_case(b"inline") {
+        MimeDispositionKind::Inline
+    } else {
+        MimeDispositionKind::Other
+    };
+    let mut parameters = Vec::new();
     loop {
         p.cfws()
             .map_err(|_| ParseError::InvalidContentDisposition)?;
         if p.pos == value.len() {
-            return Ok(());
+            break;
         }
         p.expect(b';')
             .map_err(|_| ParseError::InvalidContentDisposition)?;
         p.cfws()
             .map_err(|_| ParseError::InvalidContentDisposition)?;
-        p.token().ok_or(ParseError::InvalidContentDisposition)?;
+        let name = p
+            .token()
+            .ok_or(ParseError::InvalidContentDisposition)?
+            .to_vec();
         p.cfws()
             .map_err(|_| ParseError::InvalidContentDisposition)?;
         p.expect(b'=')
             .map_err(|_| ParseError::InvalidContentDisposition)?;
         p.cfws()
             .map_err(|_| ParseError::InvalidContentDisposition)?;
-        if p.peek() == Some(b'"') {
+        let parameter_value = if p.peek() == Some(b'"') {
             p.quoted()
-                .map_err(|_| ParseError::InvalidContentDisposition)?;
+                .map_err(|_| ParseError::InvalidContentDisposition)?
         } else {
-            p.token().ok_or(ParseError::InvalidContentDisposition)?;
+            p.token()
+                .ok_or(ParseError::InvalidContentDisposition)?
+                .to_vec()
+        };
+        if parameters
+            .iter()
+            .any(|item: &MimeParameter| item.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(ParseError::InvalidContentDisposition);
         }
+        parameters.push(MimeParameter {
+            name,
+            value: parameter_value,
+        });
     }
+    Ok(MimeDisposition {
+        kind,
+        token,
+        parameters,
+    })
 }
 
 fn validate_boundary(b: &[u8]) -> Result<(), ParseError> {
