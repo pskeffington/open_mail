@@ -14,7 +14,7 @@ P01 is **ACCEPTED**: implementation-side execution, independent QA and code revi
 
 P02 is **REVIEW**: the optional GTK4 shell now routes synthetic preview and reader content through the bounded inert MIME decoder (`f7c0907`). Offline parser/UI tests and the feature-gated desktop build pass; independent review of this integration passes. A fresh display launch still fails with `Gtk-WARNING: Failed to open display`, so actual Linux interaction, screenshot, keyboard/layout, and accessibility evidence remain PENDING. Qualification remains tracked in [#6](https://github.com/pskeffington/open_mail/issues/6). No live mail or transport is implemented.
 
-P03a bounded byte-preserving parser source was integrated by PR #3 at `726ba5c23dfdaa90e01acfa5e30635a26096390b` following clean code/security review at `8fb42e29c3e89305739f96b9165d05f1701162f8`. Fresh offline regression/independent execution evidence remains pending in [#5](https://github.com/pskeffington/open_mail/issues/5). P03a remains **REVIEW**, P03 remains **IN PROGRESS**. Full MIME, storage, transport and release are not accepted.
+P03a source was integrated by PR #3 at `726ba5c23dfdaa90e01acfa5e30635a26096390b`; later merged work adds transfer decoding, multipart structure, disposition metadata, charset decoding, and inert preview. Desktop synthetic preview wiring merged in PR #14 (`7621c696`). P03 remains **IN PROGRESS** pending the P03f candidate, cumulative independent review, and explicit maintainer acceptance. P04 storage implementation remains gated on P03 acceptance.
 
 ## Initial scaffold status (baseline 5561a006ae3370505f5905c34b327dcfd3ab727e)
 
@@ -34,19 +34,18 @@ At that governance update, baseline 4569dbaa6d08aed70d6dd33406a0876751717365 was
 
 ## P03b transfer decoder candidate (2026-11-29)
 
-Current candidate baseline is `aa04abf0a2a64a8be660a7b8f67466643df24dc2`. Standalone bounded base64 and quoted-printable byte decoders were added without changing P03a parsing. Implementation checks passed; independent verification and review are PENDING. See `evidence/P03b.md`. P03 remains IN PROGRESS; multipart, encoded words, charset decoding and P04 storage are not accepted.
+The P03b transfer decoders and unstructured encoded-word decoder are merged and covered by the cumulative offline suite. Their scope and limits remain documented in `evidence/P03b.md` and `evidence/P03b-encoded-words.md`; structured address decoding is not included.
 
 P03b encoded-word continuation is on `codex/p03b-encoded-words`, stacked on transfer-decoder PR #7. It adds a bounded unstructured-header RFC 2047 API for B/Q encodings and UTF-8, US-ASCII, and ISO-8859-1 only. It does not decode structured address fields or body charsets. Malformed syntax remains literal, while unsupported charsets and invalid decoded bytes are errors; callers must fall back to original raw field bytes on error. C0/C1 and bidi formatting controls are rejected. Independent re-review is pending; see the branch evidence and tests.
 
 ## P03c multipart parser candidate (2026-11-29)
 
-A bounded `parse_mime()` candidate is recorded in `evidence/P03c.md`. It parses nested multipart structure and preserves borrowed leaf bytes, with explicit limits and malformed delimiter handling. Focused and full offline checks pass, and independent code review passes after a zero-part multipart regression fix. The legacy `parse()` remains text/plain-only. Content-Disposition validation is present, but typed disposition/attachment metadata, charset conversion, inert preview integration and overall P03 acceptance remain pending. P03 stays **IN PROGRESS**; P04 remains gated on P03 acceptance. P02 runtime/accessibility qualification is also still pending.
+The bounded `parse_mime()` parser and typed disposition follow-ons are merged (PRs #10 and #12). They preserve borrowed leaf bytes and raw disposition parameters, including uninterpreted `filename*` bytes. The legacy `parse()` remains text/plain-only. See `evidence/P03c.md` and `evidence/P03d.md`.
 
 ## P03d Content-Disposition metadata candidate (2026-11-29)
 
-A typed disposition metadata follow-on is in progress on `codex/p03d-disposition`; see `evidence/P03d.md`. The API classifies attachment/inline/unknown tokens and preserves bounded raw parameter values, including uninterpreted `filename*`. Filename decoding/safe save, charset conversion, inert preview, independent review and full P03 acceptance remain pending. P04 is still gated on accepted P03.
+PR #13 merged strict charset conversion and inert plain-text preview. PR #14 integrated that API into the synthetic GTK preview and reader. P02 remains **REVIEW** because this runner cannot connect the GTK process to the host display; see `evidence/P02.md`.
 
+## P03f RFC 2231 display values and related roots (2026-11-29)
 
-## P03e charset decoding and inert text preview candidate (2026-11-29)
-
-`build_text_preview()` transfer-decodes then strictly converts UTF-8, US-ASCII, or ISO-8859-1 into inert text; it rejects unsupported/ambiguous charsets, malformed line endings, controls, bidi formatting controls, and unknown transfer encodings. Desktop synthetic preview integration is recorded in `evidence/P02.md`; it does not close P02 runtime/accessibility qualification or overall P03 acceptance. P04 remains gated on accepted P03.
+Candidate on `codex/p03f-rfc2231-related`, based on `origin/main` `7621c696`. It adds bounded `MimeDisposition::decoded_filename()` for a strict RFC 2231 subset while preserving raw parameters, and resolves `multipart/related` root selection using `start` or first-child default plus the required matching `type`. Missing, ambiguous, malformed, or mismatched roots fail closed; only the selected root goes through inert text preview. Focused tests, full offline helper, and independent code, security, and QA reviews pass on the observed candidate tree. See `evidence/P03f.md`. P03 remains **IN PROGRESS** pending PR merge and explicit maintainer acceptance; P04 implementation stays gated.
