@@ -21,3 +21,7 @@ Keep compact menu/toolbar, independently toggleable shortcut bar and folder tree
 ## Evidence and ownership
 
 Platform owns offline graph and local build; parser owns formats; storage owns persistence; UI owns native platform adapter; security owns approved crypto/credential boundary; protocol owns state machines; QA independently tests. These are responsibilities, not launched agents. Record per-pass exact commit, commands, toolchain/OS, fixture hashes, dependency inventory, exit results, runtime screenshots where appropriate, failed gates and next action in evidence/Pxx.md and docs/STATUS.md. Unrun checks PENDING. Maintainer approves scope and release.
+
+## Phased implementation and maintainability gates
+
+Read docs/PHASE_GATES.md, docs/GATE_REGISTER.tsv, docs/QA.md, docs/CODE_REVIEW.md, docs/MAINTAINER.md and docs/AGENT_WORKFORCE.md. Follow each pass entry/exit gate and use evidence/templates/PASS.md and REVIEW.md. Update STATUS and gate register with actual evidence in each implementation commit. Keep human-readable module notes and domain comments; reviewers must independently inspect changes and run available tests. No self-certified acceptance, no promotion of unrun tests, no unapproved dependency or external repository access. P01 remains the first ready execution pass.

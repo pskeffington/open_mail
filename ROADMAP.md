@@ -22,3 +22,15 @@ Application code uses Rust std and repository-local modules only. All proposed n
 First execute P01 using sh scripts/check-offline.sh with preinstalled compiler and Python build-test utility, then repeat under network isolation. No external actions or downloads. Record baseline compiler, fixture hashes and exit results. P06 security review may proceed in parallel with P02/P03 where interfaces do not overlap. If platform exception is refused, stop that integration; do not replace cryptography or remove certificate verification. P06 gate must pass before authenticated networking.
 
 Release R0: verified offline core and desktop. R1: qualified secure generic mail and local store. R2: provider adapters, rules/archive and groupware. Track resource measurements (release binary size, linked libs, peak/idle RSS, startup, representative mailbox indexing/search), baseline before setting thresholds. Separate compiled, executed, inspected and accepted states. Maintainer approves release.
+
+## Detailed execution and review contracts
+
+- [Phased entry/exit gates](docs/PHASE_GATES.md)
+- [Gate register](docs/GATE_REGISTER.tsv)
+- [QA and regression matrix](docs/QA.md)
+- [Code review](docs/CODE_REVIEW.md)
+- [Maintainer handbook](docs/MAINTAINER.md)
+- [Agent roles and task dispatch](docs/AGENT_WORKFORCE.md)
+- [Pass evidence template](evidence/templates/PASS.md) and [review template](evidence/templates/REVIEW.md)
+
+These contracts refine, not replace, the P01–P12 sequence. P01 must run before any dependent implementation; P02 and P06 retain their explicit approval blockers. Keep gate register and STATUS synchronized with observed evidence. No schedule or staffing assignment has been invented.

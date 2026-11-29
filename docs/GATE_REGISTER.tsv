@@ -1,0 +1,13 @@
+pass	workstream	owner	prerequisites	reviewer	status	exit_gate	evidence
+P01	Foundation	Platform	none	QA	READY	Offline dependency graph and locked CLI build	evidence/P01.md
+P02	Native interface	Desktop	P01; platform ABI approval	UX/QA	NOT STARTED	Classic layout on actual Linux desktop	evidence/P02.md
+P03	Message format	Parser	P01	QA/Security	NOT STARTED	Bounded RFC message and MIME processing	evidence/P03.md
+P04	Local persistence	Storage	P03	QA/Security	NOT STARTED	Immutable mail, folder state, search, recovery	evidence/P04.md
+P05	Offline productivity	Desktop	P02; P04	UX/QA	NOT STARTED	Local read/compose/draft/attachment workflow	evidence/P05.md
+P06	Security boundary	Security	P01; approved system ABI and exceptions	Independent security reviewer	REVIEW	Validated TLS, crypto, credential and OAuth boundary	evidence/P06.md
+P07	Mailbox transport	Protocol	P05; P06	QA/Security	NOT STARTED	Non-destructive IMAP synchronization	evidence/P07.md
+P08	Submission	Protocol	P07	QA/Security	NOT STARTED	Explicit SMTP submission and durable outbox	evidence/P08.md
+P09	Provider qualification	Integration	P08; provider consent; OAuth transport approval	QA/Security	NOT STARTED	Authorized per-provider capability evidence	evidence/P09.md
+P10	Rules and archive	Storage	P05; P07	QA	NOT STARTED	Reversible organization and retention	evidence/P10.md
+P11	Groupware	Groupware	P09	QA/UX	NOT STARTED	Contacts, calendar, tasks and interchange	evidence/P11.md
+P12	Release	Release	P09; P10	Maintainer/QA/Security	NOT STARTED	Qualified Linux package and operational handoff	evidence/P12.md

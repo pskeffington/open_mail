@@ -30,3 +30,7 @@ Application code must be built in-house, using standard Rust and repository-loca
 - [Status](docs/STATUS.md)
 
 MIT license. Any approved native system dependency retains its own license and update requirements.
+
+## Engineering and maintenance gates
+
+[Phase gates](docs/PHASE_GATES.md) · [QA matrix](docs/QA.md) · [Code review](docs/CODE_REVIEW.md) · [Maintainer handbook](docs/MAINTAINER.md) · [Agent responsibilities](docs/AGENT_WORKFORCE.md) · [Gate register](docs/GATE_REGISTER.tsv)

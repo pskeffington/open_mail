@@ -9,3 +9,7 @@ P01 READY / execution pending. P02 NOT STARTED under new platform policy; prior 
 Environment inspection: cargo and rustc unavailable; cc and pkg-config present. No Rust compilation, Clippy, lockfile generation, desktop runtime, crypto, network, CI or regression tests observed. Do not treat authored lockfile or script as passing execution. No agents independently launched.
 
 Next: run P01 on pre-provisioned Linux toolchain in isolated network; verify committed lockfile. Review system OpenSSL/CA/keyring and native GUI adapter policy. Blocked security/GUI integrations do not block offline parser and data design after P01.
+
+## Engineering governance update
+
+Baseline 4569dbaa6d08aed70d6dd33406a0876751717365 inspected. Added detailed P01–P12 pass gates, 28 planned QA checks, review/maintainer standards, role assignments and evidence templates. No application code, dependency graph or license changes. No build or tests performed and no agents independently launched in this documentation pass. P01 remains READY / execution pending on a provisioned Linux host; P06 REVIEW only, system exceptions not yet approved. P02 requires platform ABI approval. Gate register: docs/GATE_REGISTER.tsv. Next task: P01 execution; independent review of P06 design may proceed without linking or networking.
