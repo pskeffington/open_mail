@@ -1,8 +1,8 @@
 use open_mail::message_format::{
     decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, parse_mime,
-    DecodeError, LineEnding, MimeTransferEncoding, ParseError, TransferEncoding,
-    MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES,
-    MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS, MAX_PHYSICAL_HEADER_LINE_BYTES,
+    DecodeError, LineEnding, MimeDispositionKind, MimeTransferEncoding, ParseError,
+    TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
+    MAX_MESSAGE_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_PARTS, MAX_PHYSICAL_HEADER_LINE_BYTES,
     MAX_TRANSFER_INPUT_BYTES,
 };
 
@@ -220,6 +220,60 @@ fn parses_multipart_without_copying_or_decoding_leaf_bodies() {
     let start = raw.as_ptr() as usize;
     let body = root.children()[1].body().as_ptr() as usize;
     assert!((start..start + raw.len()).contains(&body));
+}
+
+#[test]
+fn exposes_typed_content_disposition_and_preserves_raw_extended_parameters() {
+    let root = parse_mime(
+        b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Disposition: AtTaChMeNt; filename=\"report.txt\"; filename*=UTF-8''%E2%82%AC.txt\n\nbytes\n--b--\n",
+    )
+    .expect("valid disposition metadata");
+    let disposition = root.children()[0]
+        .disposition()
+        .expect("disposition exposed");
+    assert_eq!(disposition.kind(), MimeDispositionKind::Attachment);
+    assert_eq!(disposition.token(), b"AtTaChMeNt");
+    assert_eq!(disposition.parameter(b"FILENAME"), Some(&b"report.txt"[..]));
+    assert_eq!(
+        disposition.parameter(b"filename*"),
+        Some(&b"UTF-8''%E2%82%AC.txt"[..])
+    );
+    assert_eq!(root.children()[0].body(), b"bytes");
+}
+
+#[test]
+fn classifies_inline_and_retains_unknown_disposition_tokens() {
+    let inline = parse_mime(b"Content-Disposition: INLINE\n\ncontent").expect("inline entity");
+    let disposition = inline.disposition().unwrap();
+    assert_eq!(disposition.kind(), MimeDispositionKind::Inline);
+    assert_eq!(disposition.token(), b"INLINE");
+
+    let other = parse_mime(b"Content-Disposition: form-data; name=upload\n\ncontent")
+        .expect("extension disposition");
+    let disposition = other.disposition().unwrap();
+    assert_eq!(disposition.kind(), MimeDispositionKind::Other);
+    assert_eq!(disposition.token(), b"form-data");
+    assert_eq!(disposition.parameter(b"name"), Some(&b"upload"[..]));
+}
+
+#[test]
+fn rejects_ambiguous_or_malformed_content_disposition() {
+    for raw in [
+        &b"Content-Disposition: attachment; filename=one; FILENAME=two\n\nbody"[..],
+        &b"Content-Disposition: attachment\nContent-Disposition: inline\n\nbody"[..],
+        &b"Content-Disposition: attachment; filename=\"unterminated\n\nbody"[..],
+        &b"Content-Disposition: attachment; filename*=\n\nbody"[..],
+    ] {
+        assert_eq!(parse_mime(raw), Err(ParseError::InvalidContentDisposition));
+    }
+}
+
+#[test]
+fn bounds_disposition_parameter_storage_by_existing_header_limit() {
+    let mut raw = b"Content-Disposition: attachment; filename=\"".to_vec();
+    raw.extend(std::iter::repeat_n(b'x', MAX_PHYSICAL_HEADER_LINE_BYTES));
+    raw.extend_from_slice(b"\"\n\nbody");
+    assert_eq!(parse_mime(&raw), Err(ParseError::PhysicalHeaderLineTooLong));
 }
 
 #[test]

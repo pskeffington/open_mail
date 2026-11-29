@@ -161,8 +161,9 @@ impl std::error::Error for DecodeError {}
 
 mod multipart;
 pub use multipart::{
-    parse_mime, MimeMediaType, MimeParameter, MimePart, MimeTransferEncoding,
-    MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH, MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
+    parse_mime, MimeDisposition, MimeDispositionKind, MimeMediaType, MimeParameter, MimePart,
+    MimeTransferEncoding, MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_DEPTH,
+    MAX_MULTIPART_HEADER_BYTES, MAX_MULTIPART_PARTS,
 };
 
 /// Decode RFC 2047 encoded-words in an unstructured header field value.
