@@ -1,0 +1,9 @@
+# Architecture
+
+One application, local-first. Current CLI inventories regular EML files without reading them. Optional GTK4 demo contains synthetic fixtures only. Do not confuse demo data with actual mailbox persistence. Split into domain/storage/protocol/auth/desktop layers when interfaces are needed. Keep UI independent from protocol and persistence.
+
+Account: opaque ID, provider/endpoints, TLS policy, keyring reference (never secret). Folder: account ID, provider ID, role, UIDVALIDITY and cursor. Message: local ID, account/folder, UID and UIDVALIDITY, optional Message-ID, raw MIME hash, metadata, flags. Message-ID alone is not unique. Draft: account, recipients, subject/body, attachments, revision. Outbox: explicit user authorization, revision, queued/sending/accepted/failed/uncertain; no blind resend of uncertain outcomes. Contact/calendar: provider scope, revision/ETag, timezone and conflicts.
+
+Prefer reviewed Pimalaya/Himalaya components, mail-parser for MIME and lettre for SMTP after ADR. SQLite metadata and FTS, preserve raw bytes, transactional imports, safe paths, bounded parsing/downloads. Credentials in OS keyring; no silent insecure fallback. TLS hostname/chain validation. No embedded login or remote content by default. Separate provider capability adapters and test local servers first. Plain text/sanitized inert HTML. Archive/retention is reversible and explicit; local folder changes never imply remote deletion or expunge. Rules preview and action bounds, no arbitrary scripts. File/EML import untrusted; no attachment execution.
+
+GTK4 native UI proposal: menu model and scoped actions, separate shortcut bar/folder panel, resizable GtkPaned, selection-driven preview, native reader and compose windows. Original assets and styles; do not bundle proprietary Microsoft files. Use system accessibility, keyboard shortcuts, HiDPI and locale support. Persist preferences only after storage design accepted. No required browser UI.
