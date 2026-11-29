@@ -10,6 +10,32 @@ pub struct DemoMessage {
     pub raw: &'static [u8],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReaderDirection {
+    Previous,
+    Next,
+}
+
+/// Return the adjacent message in the current synthetic message's folder.
+/// The reader never navigates into a different folder or wraps at a boundary.
+pub fn adjacent_message_index(current_index: usize, direction: ReaderDirection) -> Option<usize> {
+    let current = DEMO_MESSAGES.get(current_index)?;
+    let adjacent = match direction {
+        ReaderDirection::Previous => DEMO_MESSAGES
+            .iter()
+            .enumerate()
+            .take(current_index)
+            .rev()
+            .find(|(_, message)| message.folder == current.folder),
+        ReaderDirection::Next => DEMO_MESSAGES
+            .iter()
+            .enumerate()
+            .skip(current_index + 1)
+            .find(|(_, message)| message.folder == current.folder),
+    };
+    adjacent.map(|(index, _)| index)
+}
+
 impl DemoMessage {
     pub fn preview_text(&self) -> Result<String, DecodeError> {
         let parsed = parse_mime(self.raw).map_err(|_| DecodeError::NoPreviewText)?;
@@ -43,7 +69,7 @@ pub const DEMO_MESSAGES: [DemoMessage; 3] = [
 
 #[cfg(test)]
 mod tests {
-    use super::DEMO_MESSAGES;
+    use super::{adjacent_message_index, ReaderDirection, DEMO_MESSAGES};
 
     #[test]
     fn each_synthetic_folder_has_messages() {
@@ -67,5 +93,22 @@ mod tests {
             .contains("bounded text pipeline"));
         assert!(DEMO_MESSAGES[2].preview_text().unwrap().contains("café"));
         assert!(!DEMO_MESSAGES[2].preview_text().unwrap().contains("HTML"));
+    }
+
+    #[test]
+    fn reader_navigation_stays_in_folder_and_stops_at_boundaries() {
+        assert_eq!(adjacent_message_index(0, ReaderDirection::Next), Some(1));
+        assert_eq!(
+            adjacent_message_index(1, ReaderDirection::Previous),
+            Some(0)
+        );
+        assert_eq!(adjacent_message_index(0, ReaderDirection::Previous), None);
+        assert_eq!(adjacent_message_index(1, ReaderDirection::Next), None);
+        assert_eq!(adjacent_message_index(2, ReaderDirection::Previous), None);
+        assert_eq!(adjacent_message_index(2, ReaderDirection::Next), None);
+        assert_eq!(
+            adjacent_message_index(usize::MAX, ReaderDirection::Next),
+            None
+        );
     }
 }
