@@ -335,6 +335,7 @@ fn joins_adjacent_encoded_words_and_preserves_plain_ascii() {
         &b"=?UTF-8*?Q?hello?="[..],
         &b"=?UTF-8*en*us?Q?hello?="[..],
         &b"=?UTF-8*en--US?Q?hello?="[..],
+        &b"=?UTF-8*en-US1?Q?hello?="[..],
     ] {
         assert_eq!(
             decode_unstructured_header_value(invalid_language),

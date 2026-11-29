@@ -404,9 +404,8 @@ fn valid_encoded_word_charset(charset: &[u8]) -> bool {
     if !(1..=8).contains(&primary.len()) || !primary.iter().all(u8::is_ascii_alphabetic) {
         return false;
     }
-    subtags.all(|subtag| {
-        (1..=8).contains(&subtag.len()) && subtag.iter().all(u8::is_ascii_alphanumeric)
-    })
+    subtags
+        .all(|subtag| (1..=8).contains(&subtag.len()) && subtag.iter().all(u8::is_ascii_alphabetic))
 }
 
 fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
