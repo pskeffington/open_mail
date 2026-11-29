@@ -5,11 +5,21 @@ edition = "2021"
 license = "MIT"
 publish = false
 autobins = false
+build = "build.rs"
 
 # No registry, git, or third-party path crates. Platform interfaces
 # require a reviewed dependency decision before linking.
 [dependencies]
 
+[features]
+default = []
+desktop = []
+
 [[bin]]
 name = "open_mail"
 path = "src/main.rs"
+
+[[bin]]
+name = "open_mail_desktop"
+path = "src/bin/open_mail_desktop.rs"
+required-features = ["desktop"]
