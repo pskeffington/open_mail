@@ -13,7 +13,8 @@ support. See `src/message_format/`, `evidence/P03a.md`, and `evidence/P03b.md`.
 | Content-Type | Missing or `text/plain` (case-insensitive; parameters retained but not interpreted; bounded comments and CFWS supported around media-type tokens) |
 | Content-Transfer-Encoding | Missing, `7bit`, `8bit`, or `binary`; bounded comments and CFWS around the token; bytes are not transformed |
 | `7bit` body | Bytes above `0x7f` are rejected |
-| Encoded words, charsets, multipart, HTML | Unsupported; encoded words and charsets are not decoded; non-plain media returns an explicit error |
+| Encoded words | Standalone unstructured-header decoder under review: B/Q with UTF-8, US-ASCII, ISO-8859-1; structured fields must be parsed before display decoding |
+| Body charsets, multipart, HTML | Unsupported by the top-level parser; non-plain media returns an explicit error |
 | Base64 and quoted-printable | Standalone bounded P03b byte decoders under review; MIME base64 ignores non-alphabet bytes; quoted-printable validates line breaks/escapes and removes literal transport padding; top-level parser still rejects these transfer declarations; see `evidence/P03b.md` |
 
 Limits: 8 MiB total input, 64 KiB header block including the separator, 998
@@ -25,8 +26,13 @@ message bytes.
 
 Do not render `Header::value()` or `ParsedMessage::body()` as Unicode without a
 separately reviewed decoding/display layer. P03b leaves P03a raw-byte behavior
-unchanged. The new standalone decoders do not establish a safe text rendering
-path; charset decoding and encoded words remain future work.
+unchanged. The standalone unstructured-header decoder returns bounded UTF-8,
+but does not parse structured address fields or body charset parameters. It
+preserves malformed encoded-word syntax as literal ASCII; syntactically valid
+words with unsupported charsets or invalid decoded bytes return errors. A
+caller must retain the raw field value and fall back to it on decoder errors so
+malformed input cannot prevent message display. The helper rejects C0/C1 and
+bidi formatting controls, but is not a complete UI sanitization path.
 
 ## Maintainer notes
 

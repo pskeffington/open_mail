@@ -14,6 +14,8 @@ pub const MAX_HEADER_FIELDS: usize = 256;
 pub const MAX_TRANSFER_INPUT_BYTES: usize = 20 * 1024 * 1024;
 /// Maximum output accepted by an individual transfer decoder.
 pub const MAX_DECODED_BODY_BYTES: usize = 12 * 1024 * 1024;
+/// Maximum decoded unstructured header value, including surrounding ASCII text.
+pub const MAX_DECODED_HEADER_BYTES: usize = MAX_HEADER_BLOCK_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineEnding {
@@ -112,6 +114,12 @@ pub enum DecodeError {
     OutputTooLarge,
     InvalidBase64,
     InvalidQuotedPrintable,
+    InvalidEncodedWord,
+    UnsupportedEncodedWordEncoding,
+    UnsupportedCharset,
+    InvalidCharsetData,
+    InvalidHeaderText,
+    HeaderValueTooLarge,
 }
 
 impl fmt::Display for DecodeError {
@@ -123,12 +131,312 @@ impl fmt::Display for DecodeError {
             Self::InvalidQuotedPrintable => {
                 "quoted-printable body has an invalid escape or line break"
             }
+            Self::InvalidEncodedWord => "encoded header word is malformed or exceeds its limit",
+            Self::UnsupportedEncodedWordEncoding => {
+                "encoded header word uses an unsupported encoding"
+            }
+            Self::UnsupportedCharset => "encoded header word uses an unsupported character set",
+            Self::InvalidCharsetData => "encoded header word contains invalid character data",
+            Self::InvalidHeaderText => "unencoded header text is not valid ASCII",
+            Self::HeaderValueTooLarge => "decoded header value exceeds the configured byte limit",
         };
         formatter.write_str(message)
     }
 }
 
 impl std::error::Error for DecodeError {}
+
+/// Decode RFC 2047 encoded-words in an unstructured header field value.
+///
+/// Call only after field parsing and only for unstructured fields such as
+/// Subject, Comments, or an extension field. Structured address and MIME
+/// parameter syntax must be parsed before any encoded-word display decoding.
+/// Supports B/Q encodings and UTF-8, US-ASCII, and ISO-8859-1 charsets. Returns
+/// UTF-8 text and rejects raw non-ASCII text, unsupported encodings/charsets,
+/// invalid decoded bytes, and values exceeding the header-block bound. Text
+/// that only resembles an encoded-word but does not satisfy its syntax remains
+/// literal ASCII, as required for interoperable display of malformed messages.
+/// Callers should retain the original field value and fall back to it if this
+/// function returns an error. The result rejects C0/C1 controls and bidi
+/// formatting controls, but it is not a complete UI display-sanitization layer.
+pub fn decode_unstructured_header_value(value: &[u8]) -> Result<String, DecodeError> {
+    if value.len() > MAX_HEADER_BLOCK_BYTES {
+        return Err(DecodeError::HeaderValueTooLarge);
+    }
+    let mut output = String::with_capacity(value.len());
+    let mut cursor = 0usize;
+    let mut previous_was_encoded = false;
+
+    while cursor < value.len() {
+        if value[cursor] == b' ' || value[cursor] == b'\t' {
+            let start = cursor;
+            while value
+                .get(cursor)
+                .is_some_and(|byte| matches!(*byte, b' ' | b'\t'))
+            {
+                cursor += 1;
+            }
+            if previous_was_encoded {
+                if let Some((end, decoded)) = value
+                    .get(cursor..)
+                    .filter(|rest| rest.starts_with(b"=?"))
+                    .and_then(|rest| decode_encoded_word(rest, 0).ok())
+                    .filter(|(end, _)| {
+                        cursor + end == value.len() || matches!(value[cursor + end], b' ' | b'\t')
+                    })
+                {
+                    append_decoded_header_text(&mut output, &decoded)?;
+                    cursor += end;
+                    previous_was_encoded = true;
+                    continue;
+                }
+            }
+            append_ascii(&mut output, &value[start..cursor])?;
+            previous_was_encoded = false;
+            continue;
+        }
+
+        if value[cursor..].starts_with(b"=?") {
+            if previous_was_encoded {
+                append_ascii(&mut output, b"=?")?;
+                cursor += 2;
+                previous_was_encoded = false;
+                continue;
+            }
+            match decode_encoded_word(value, cursor) {
+                Ok((end, decoded)) if end == value.len() || matches!(value[end], b' ' | b'\t') => {
+                    append_decoded_header_text(&mut output, &decoded)?;
+                    cursor = end;
+                    previous_was_encoded = true;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(DecodeError::InvalidEncodedWord) => {}
+                Err(
+                    error @ (DecodeError::UnsupportedCharset
+                    | DecodeError::UnsupportedEncodedWordEncoding
+                    | DecodeError::InvalidCharsetData
+                    | DecodeError::HeaderValueTooLarge),
+                ) => {
+                    let candidate_end = encoded_word_syntax_end(value, cursor);
+                    if candidate_end
+                        .is_some_and(|end| end == value.len() || matches!(value[end], b' ' | b'\t'))
+                    {
+                        return Err(error);
+                    }
+                }
+                Err(_) => {}
+            }
+            append_ascii(&mut output, b"=?")?;
+            cursor += 2;
+            previous_was_encoded = false;
+            continue;
+        }
+
+        let start = cursor;
+        while cursor < value.len() && !matches!(value[cursor], b' ' | b'\t') {
+            cursor += 1;
+        }
+        if cursor == start {
+            return Err(DecodeError::InvalidHeaderText);
+        }
+        append_ascii(&mut output, &value[start..cursor])?;
+        previous_was_encoded = false;
+    }
+    Ok(output)
+}
+
+fn decode_encoded_word(input: &[u8], start: usize) -> Result<(usize, Vec<u8>), DecodeError> {
+    let max_end = start
+        .checked_add(75)
+        .filter(|end| *end <= input.len())
+        .unwrap_or(input.len());
+    let candidate = &input[start..max_end];
+    if !candidate.starts_with(b"=?") {
+        return Err(DecodeError::InvalidEncodedWord);
+    }
+    let charset_end = candidate[2..]
+        .iter()
+        .position(|byte| *byte == b'?')
+        .map(|offset| offset + 2)
+        .ok_or(DecodeError::InvalidEncodedWord)?;
+    let encoding_start = charset_end + 1;
+    let encoding_end = candidate[encoding_start..]
+        .iter()
+        .position(|byte| *byte == b'?')
+        .map(|offset| offset + encoding_start)
+        .ok_or(DecodeError::InvalidEncodedWord)?;
+    let text_start = encoding_end + 1;
+    let text_end = candidate[text_start..]
+        .windows(2)
+        .position(|bytes| bytes == b"?=")
+        .map(|offset| offset + text_start)
+        .ok_or(DecodeError::InvalidEncodedWord)?;
+    let end = text_end + 2;
+    if end > 75 || charset_end == 2 || encoding_end == encoding_start || text_end == text_start {
+        return Err(DecodeError::InvalidEncodedWord);
+    }
+
+    let charset = &candidate[2..charset_end];
+    let encoding = &candidate[encoding_start..encoding_end];
+    let encoded_text = &candidate[text_start..text_end];
+    if !charset.iter().copied().all(is_encoded_word_token_byte)
+        || !encoding.iter().all(u8::is_ascii_alphabetic)
+        || !encoded_text
+            .iter()
+            .all(|byte| (33..=126).contains(byte) && *byte != b'?')
+    {
+        return Err(DecodeError::InvalidEncodedWord);
+    }
+
+    let bytes = if encoding.eq_ignore_ascii_case(b"B") {
+        if !encoded_text.len().is_multiple_of(4)
+            || !encoded_text
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'+' | b'/' | b'='))
+        {
+            return Err(DecodeError::InvalidEncodedWord);
+        }
+        decode_base64(encoded_text).map_err(|_| DecodeError::InvalidEncodedWord)?
+    } else if encoding.eq_ignore_ascii_case(b"Q") {
+        decode_header_q(encoded_text)?
+    } else {
+        return Err(DecodeError::UnsupportedEncodedWordEncoding);
+    };
+    let utf8 = decode_charset(charset, &bytes)?;
+    Ok((start + end, utf8))
+}
+
+fn encoded_word_syntax_end(input: &[u8], start: usize) -> Option<usize> {
+    let candidate = input.get(start..start.checked_add(75)?.min(input.len()))?;
+    let charset_end = candidate[2..].iter().position(|byte| *byte == b'?')? + 2;
+    let encoding_start = charset_end + 1;
+    let encoding_end = candidate
+        .get(encoding_start..)?
+        .iter()
+        .position(|byte| *byte == b'?')?
+        + encoding_start;
+    let text_start = encoding_end + 1;
+    let text_end = candidate
+        .get(text_start..)?
+        .windows(2)
+        .position(|pair| pair == b"?=")?
+        + text_start;
+    let end = text_end + 2;
+    if end <= 75 && charset_end > 2 && encoding_end > encoding_start && text_end > text_start {
+        Some(start + end)
+    } else {
+        None
+    }
+}
+
+fn decode_header_q(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    let mut output = Vec::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while cursor < input.len() {
+        match input[cursor] {
+            b'_' => {
+                output.push(b' ');
+                cursor += 1;
+            }
+            b'=' => {
+                let Some((&high, rest)) = input[cursor + 1..].split_first() else {
+                    return Err(DecodeError::InvalidEncodedWord);
+                };
+                let Some(&low) = rest.first() else {
+                    return Err(DecodeError::InvalidEncodedWord);
+                };
+                let (Some(high), Some(low)) = (hex_value(high), hex_value(low)) else {
+                    return Err(DecodeError::InvalidEncodedWord);
+                };
+                output.push((high << 4) | low);
+                cursor += 3;
+            }
+            byte => {
+                output.push(byte);
+                cursor += 1;
+            }
+        }
+    }
+    Ok(output)
+}
+
+fn is_encoded_word_token_byte(byte: u8) -> bool {
+    (33..=126).contains(&byte)
+        && !matches!(
+            byte,
+            b'(' | b')'
+                | b'<'
+                | b'>'
+                | b'@'
+                | b','
+                | b';'
+                | b':'
+                | b'\\'
+                | b'"'
+                | b'/'
+                | b'['
+                | b']'
+                | b'?'
+                | b'.'
+                | b'='
+        )
+}
+
+fn decode_charset(charset: &[u8], bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    if charset.eq_ignore_ascii_case(b"UTF-8") {
+        std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidCharsetData)?;
+        return Ok(bytes.to_vec());
+    }
+    if charset.eq_ignore_ascii_case(b"US-ASCII") || charset.eq_ignore_ascii_case(b"ASCII") {
+        if !bytes.is_ascii() {
+            return Err(DecodeError::InvalidCharsetData);
+        }
+        return Ok(bytes.to_vec());
+    }
+    if charset.eq_ignore_ascii_case(b"ISO-8859-1") || charset.eq_ignore_ascii_case(b"LATIN1") {
+        let mut output = String::with_capacity(bytes.len());
+        for byte in bytes {
+            output.push(char::from(*byte));
+        }
+        return Ok(output.into_bytes());
+    }
+    Err(DecodeError::UnsupportedCharset)
+}
+
+fn append_ascii(output: &mut String, bytes: &[u8]) -> Result<(), DecodeError> {
+    if !bytes.is_ascii()
+        || bytes
+            .iter()
+            .any(|byte| (*byte < 0x20 && *byte != b'\t') || *byte == 0x7f)
+    {
+        return Err(DecodeError::InvalidHeaderText);
+    }
+    output.push_str(std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidHeaderText)?);
+    check_header_output(output)
+}
+
+fn append_decoded_header_text(output: &mut String, bytes: &[u8]) -> Result<(), DecodeError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidCharsetData)?;
+    if text
+        .chars()
+        .any(|character| {
+            (character.is_control() && character != '\t')
+                || matches!(character as u32, 0x061c | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
+        })
+    {
+        return Err(DecodeError::InvalidCharsetData);
+    }
+    output.push_str(text);
+    check_header_output(output)
+}
+
+fn check_header_output(output: &str) -> Result<(), DecodeError> {
+    if output.len() > MAX_DECODED_HEADER_BYTES {
+        return Err(DecodeError::HeaderValueTooLarge);
+    }
+    Ok(())
+}
 
 /// Decode strict MIME base64 into a bounded byte vector.
 ///
