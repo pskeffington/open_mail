@@ -20,6 +20,8 @@ P03a source was integrated by PR #3 at `726ba5c23dfdaa90e01acfa5e30635a26096390b
 
 P04 architecture is recorded as a proposal in [ADR 0004](adr/0004-local-mailbox-store.md), merged by PR #15. No storage implementation or data format is approved. P04 remains blocked on P03 acceptance, secure ID generation, filesystem safety, metadata/recovery, and durability decisions.
 
+P06 remains **REVIEW**, with no TLS, CA-store, CSPRNG, Secret Service, or OAuth transport facility approved. A read-only host inventory and security-decision checklist are recorded in `evidence/P06-readiness.md`. The installed OpenSSL package is 4.1.0-1 and has not been qualified against current upstream advisories; library and CA-bundle availability is not a security approval.
+
 ## Initial scaffold status (baseline 5561a006ae3370505f5905c34b327dcfd3ab727e)
 
 Read-only inventory CLI, tests and optional GTK4 Rust demo. Cargo manifest declared an external gtk4 crate; lockfile absent. User requested in-house lightweight dependencies and cryptographic exception review.

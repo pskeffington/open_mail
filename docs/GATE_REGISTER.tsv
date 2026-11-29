@@ -4,7 +4,7 @@ P02	Native interface	Desktop	P01; platform ABI approval	UX/QA	REVIEW	Classic lay
 P03	Message format	Parser	P01	QA/Security	IN PROGRESS	Bounded RFC message and MIME processing	evidence/P03.md; evidence/P03c.md; evidence/P03d.md; evidence/P03e.md; evidence/P03f.md
 P04	Local persistence	Storage	P03	QA/Security	NOT STARTED	Immutable mail, folder state, search, recovery	evidence/P04.md
 P05	Offline productivity	Desktop	P02; P04	UX/QA	NOT STARTED	Local read/compose/draft/attachment workflow	evidence/P05.md
-P06	Security boundary	Security	P01; approved system ABI and exceptions	Independent security reviewer	REVIEW	Validated TLS, crypto, credential and OAuth boundary	evidence/P06.md
+P06	Security boundary	Security	P01; approved system ABI and exceptions	Independent security reviewer	REVIEW	Validated TLS, crypto, credential and OAuth boundary	evidence/P06-readiness.md
 P07	Mailbox transport	Protocol	P05; P06	QA/Security	NOT STARTED	Non-destructive IMAP synchronization	evidence/P07.md
 P08	Submission	Protocol	P07	QA/Security	NOT STARTED	Explicit SMTP submission and durable outbox	evidence/P08.md
 P09	Provider qualification	Integration	P08; provider consent; OAuth transport approval	QA/Security	NOT STARTED	Authorized per-provider capability evidence	evidence/P09.md
