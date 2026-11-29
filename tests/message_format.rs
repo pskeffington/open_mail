@@ -1,7 +1,7 @@
 use open_mail::message_format::{
-    decode_base64, decode_quoted_printable, parse, DecodeError, LineEnding, ParseError,
-    TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES, MAX_HEADER_FIELDS,
-    MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
+    decode_base64, decode_quoted_printable, decode_unstructured_header_value, parse, DecodeError,
+    LineEnding, ParseError, TransferEncoding, MAX_DECODED_BODY_BYTES, MAX_HEADER_BLOCK_BYTES,
+    MAX_HEADER_FIELDS, MAX_MESSAGE_BYTES, MAX_PHYSICAL_HEADER_LINE_BYTES, MAX_TRANSFER_INPUT_BYTES,
 };
 
 #[test]
@@ -279,5 +279,119 @@ fn transfer_decoders_enforce_input_and_output_limits() {
     assert_eq!(
         decode_quoted_printable(&expanded),
         Err(DecodeError::OutputTooLarge)
+    );
+}
+
+#[test]
+fn decodes_rfc2047_q_and_b_words_to_utf8() {
+    assert_eq!(
+        decode_unstructured_header_value(b" caf =?UTF-8?Q?=C3=A9?="),
+        Ok(" caf é".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?B?Y2Fmw6k=?="),
+        Ok("café".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?ISO-8859-1?B?Y2Fm6Q==?="),
+        Ok("café".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8*en?Q?hello?="),
+        Ok("hello".to_owned())
+    );
+}
+
+#[test]
+fn joins_adjacent_encoded_words_and_preserves_plain_ascii() {
+    assert_eq!(
+        decode_unstructured_header_value(b"subject: =?UTF-8?Q?first?= \t=?UTF-8?Q?_second?= tail"),
+        Ok("subject: first second tail".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"literal=?UTF-8?Q?word?= text"),
+        Ok("literal=?UTF-8?Q?word?= text".to_owned())
+    );
+    for malformed in [
+        &b"=?UTF-8?Q?bad=ZZ?="[..],
+        &b"=?UTF-8?Q?x?=suffix"[..],
+        &b"=?UTF-8?Q?unterminated"[..],
+    ] {
+        assert_eq!(
+            decode_unstructured_header_value(malformed),
+            Ok(String::from_utf8_lossy(malformed).into_owned())
+        );
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?Q?foo?= =?UTF-8?Q?bad=ZZ?="),
+        Ok("foo =?UTF-8?Q?bad=ZZ?=".to_owned())
+    );
+    assert_eq!(
+        decode_unstructured_header_value(b"=?X-UNKNOWN?Q?value?=suffix"),
+        Ok("=?X-UNKNOWN?Q?value?=suffix".to_owned())
+    );
+    for invalid_language in [
+        &b"=?UTF-8*bad!tag?Q?hello?="[..],
+        &b"=?UTF-8*?Q?hello?="[..],
+        &b"=?UTF-8*en*us?Q?hello?="[..],
+        &b"=?UTF-8*en--US?Q?hello?="[..],
+        &b"=?UTF-8*en-US1?Q?hello?="[..],
+    ] {
+        assert_eq!(
+            decode_unstructured_header_value(invalid_language),
+            Ok(String::from_utf8_lossy(invalid_language).into_owned())
+        );
+    }
+}
+
+#[test]
+fn rejects_malformed_or_unsupported_encoded_words() {
+    for (input, expected) in [
+        (
+            &b"=?UTF-8?X?value?="[..],
+            DecodeError::UnsupportedEncodedWordEncoding,
+        ),
+        (
+            &b"=?UTF-8?X-FOO?value?="[..],
+            DecodeError::UnsupportedEncodedWordEncoding,
+        ),
+        (
+            &b"=?X-UNKNOWN?Q?value?="[..],
+            DecodeError::UnsupportedCharset,
+        ),
+        (&b"=?UTF-8?Q?=C3?="[..], DecodeError::InvalidCharsetData),
+        (&b"=?UTF-8?Q?=1B?="[..], DecodeError::InvalidCharsetData),
+        (
+            &b"=?UTF-8?Q?=E2=80=AE?="[..],
+            DecodeError::InvalidCharsetData,
+        ),
+    ] {
+        assert_eq!(decode_unstructured_header_value(input), Err(expected));
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF/8?Q?value?="),
+        Ok("=?UTF/8?Q?value?=".to_owned())
+    );
+    for malformed in [&b"=?UTF-8?B?Y2Fm*6k=?="[..], &b"=?UTF-8?Q?space here?="[..]] {
+        assert_eq!(
+            decode_unstructured_header_value(malformed),
+            Ok(String::from_utf8_lossy(malformed).into_owned())
+        );
+    }
+    assert_eq!(
+        decode_unstructured_header_value(b"=?UTF-8?Q?=ZZ?="),
+        Ok("=?UTF-8?Q?=ZZ?=".to_owned())
+    );
+
+    let max_word = format!("=?UTF-8?Q?{}?=", "a".repeat(63));
+    assert_eq!(
+        decode_unstructured_header_value(max_word.as_bytes()),
+        Ok("a".repeat(63))
+    );
+    let word = format!("=?UTF-8?Q?{}?=", "a".repeat(64));
+    assert_eq!(decode_unstructured_header_value(word.as_bytes()), Ok(word));
+    assert_eq!(
+        decode_unstructured_header_value(b"raw \xff header"),
+        Err(DecodeError::InvalidHeaderText)
     );
 }
